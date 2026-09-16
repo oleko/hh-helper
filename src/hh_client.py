@@ -95,7 +95,17 @@ class HHClient:
 
     def _ensure_token(self) -> None:
         if not self._token or time.time() >= self._token_expires_at:
-            self._fetch_app_token()
+            # долгоживущий веб-процесс (systemd-сервис) и разовые CLI-вызовы из
+            # cron независимо друг от друга следят за истечением своего же
+            # токена в памяти — если cron обновил токен на диске недавно, а
+            # веб-процесс об этом не знает и лезет за СВОИМ новым токеном сразу
+            # следом, HH отвечает "app token refresh too early" второму из них.
+            # Перечитываем общий файл кэша перед тем, как бить в HH — если там
+            # уже лежит валидный (возможно, только что обновлённый кем-то ещё)
+            # токен, используем его вместо повторного похода за новым.
+            self._load_cached_token()
+            if not self._token or time.time() >= self._token_expires_at:
+                self._fetch_app_token()
         self._session.headers["Authorization"] = f"Bearer {self._token}"
 
     # ---- запросы ----
