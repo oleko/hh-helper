@@ -44,6 +44,7 @@ from .main import (
     get_hh_config,
     get_openai_config,
     get_priority_metro_lines,
+    get_employer_blacklist,
     get_search_queries,
     get_stop_words,
     get_superjob_config,
@@ -54,7 +55,7 @@ from .main import (
     stale_minus_word_stats,
 )
 from .quality import quality_signals, repost_key
-from .scorer import build_corrections_note, get_metro, score_vacancy, vacancy_to_text
+from .scorer import build_corrections_note, find_block_reason, get_metro, score_vacancy, vacancy_to_text
 from .resume_fetch import ResumeFetchError, fetch_resume_text, parse_resume_url
 from .sources import get_full_vacancy, get_vacancy_status, parse_vacancy_url
 from .storage import Storage
@@ -548,6 +549,7 @@ def create_app(cfg: dict) -> Flask:
         metro_lines_text = "\n".join(get_priority_metro_lines(storage))
         search_queries_text = "\n".join(get_search_queries(storage, cfg))
         stop_words_text = "\n".join(get_stop_words(storage))
+        employer_blacklist_text = "\n".join(get_employer_blacklist(storage))
         stale_stop_words = stale_minus_word_stats(storage)
         latest_runs = storage.latest_pipeline_runs(3)
         run_in_progress = any(r["status"] == "running" for r in latest_runs)
@@ -556,6 +558,7 @@ def create_app(cfg: dict) -> Flask:
             page="settings",
             search_queries_text=search_queries_text,
             stop_words_text=stop_words_text,
+            employer_blacklist_text=employer_blacklist_text,
             stale_stop_words={w: len(ids) for w, ids in stale_stop_words.items()},
             stale_stop_words_total=sum(len(ids) for ids in stale_stop_words.values()),
             run_in_progress=run_in_progress,
@@ -738,6 +741,11 @@ def create_app(cfg: dict) -> Flask:
         # отличие от search_queries, где пустой ввод игнорируется)
         stop_words = [ln.strip() for ln in (request.form.get("stop_words") or "").splitlines() if ln.strip()]
         storage.set_setting("stop_words", json.dumps(stop_words, ensure_ascii=False))
+
+        employer_blacklist = [
+            ln.strip() for ln in (request.form.get("employer_blacklist") or "").splitlines() if ln.strip()
+        ]
+        storage.set_setting("employer_blacklist", json.dumps(employer_blacklist, ensure_ascii=False))
 
         for category, options in (
             ("experience", EXPERIENCE_OPTIONS),
@@ -1044,7 +1052,9 @@ def create_app(cfg: dict) -> Flask:
         metro = {"station": station, "line": line, "priority": bool(line and line in priority_lines)}
 
         stop_words = [w.lower() for w in get_stop_words(storage)]
-        hit = next((w for w in stop_words if w in text.lower()), None)
+        hit = find_block_reason(
+            text, (full.get("employer") or {}).get("name"), stop_words, get_employer_blacklist(storage)
+        )
         returned_to_unsorted = False
         if hit is not None:
             storage.save_score(
@@ -1053,8 +1063,8 @@ def create_app(cfg: dict) -> Flask:
                     "fit_score": 0,
                     "track": "B",
                     "salary_fit": "не указана",
-                    "red_flags": [f"минус-слово: {hit}"],
-                    "rationale": f"Автоотсев по минус-слову «{hit}» (ручная переоценка).",
+                    "red_flags": [hit],
+                    "rationale": f"Автоотсев: {hit} (ручная переоценка).",
                     "recommend": "skip",
                     "ats_keywords": [],
                 },
@@ -1063,7 +1073,7 @@ def create_app(cfg: dict) -> Flask:
             if row["decision"] == "not_fit":
                 # решение не меняется, но обновляем причину — иначе на карточке
                 # так и висело бы старое "минус-слово: X" даже после переоценки
-                storage.set_decision(vacancy_id, "not_fit", f"минус-слово: {hit}")
+                storage.set_decision(vacancy_id, "not_fit", hit)
         else:
             corrections_note = build_corrections_note(storage.disagreements())
             provider = get_provider(cfg, "score", storage)
@@ -1135,7 +1145,9 @@ def create_app(cfg: dict) -> Flask:
         station, line = get_metro(full)
         metro = {"station": station, "line": line, "priority": bool(line and line in priority_lines)}
         stop_words = [w.lower() for w in get_stop_words(storage)]
-        hit = next((w for w in stop_words if w in text.lower()), None)
+        hit = find_block_reason(
+            text, (full.get("employer") or {}).get("name"), stop_words, get_employer_blacklist(storage)
+        )
         if hit is not None:
             storage.save_score(
                 vacancy_id,
@@ -1143,22 +1155,22 @@ def create_app(cfg: dict) -> Flask:
                     "fit_score": 0,
                     "track": "B",
                     "salary_fit": "не указана",
-                    "red_flags": [f"минус-слово: {hit}"],
-                    "rationale": f"Автоотсев по минус-слову «{hit}».",
+                    "red_flags": [hit],
+                    "rationale": f"Автоотсев: {hit}.",
                     "recommend": "skip",
                     "ats_keywords": [],
                 },
                 metro,
             )
             if had_decision is None:
-                storage.set_decision(vacancy_id, "not_fit", f"минус-слово: {hit}")
+                storage.set_decision(vacancy_id, "not_fit", hit)
                 storage.set_liked(vacancy_id, False)
                 storage.mark_status(vacancy_id, "skip")
             elif had_decision == "not_fit":
                 # решение не меняется (уже было отклонено), но обновляем причину —
                 # иначе на карточке так и висело бы старое "минус-слово: X", даже
                 # если сейчас сработало другое слово или то же самое
-                storage.set_decision(vacancy_id, "not_fit", f"минус-слово: {hit}")
+                storage.set_decision(vacancy_id, "not_fit", hit)
         else:
             corrections_note = build_corrections_note(storage.disagreements())
             provider = get_provider(cfg, "score", storage)

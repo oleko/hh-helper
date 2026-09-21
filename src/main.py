@@ -53,7 +53,7 @@ from .storage import Storage, now_iso
 from .superjob_client import SuperJobClient, SuperJobConfig
 from .sources import get_full_vacancy, get_vacancy_status
 from .yandex_client import YandexConfig
-from .scorer import build_corrections_note, get_metro, score_vacancy, vacancy_to_text
+from .scorer import build_corrections_note, find_block_reason, get_metro, score_vacancy, vacancy_to_text
 from .tailor import tailor_for_vacancy
 from .digest import build_digest
 from .docx_export import build_resume_docx, extract_candidate_name
@@ -178,6 +178,13 @@ def get_stop_words(storage: Storage) -> list[str]:
     сразу уходит в архив без скоринга (см. cmd_score) — экономит токены.
     Настраивается на странице «Настройки»; пусто = фильтр выключен."""
     return json.loads(storage.get_setting("stop_words", "[]"))
+
+
+def get_employer_blacklist(storage: Storage) -> list[str]:
+    """Чёрный список работодателей: подстрока в названии работодателя —
+    вакансия сразу уходит в архив без скоринга (см. scorer.find_block_reason).
+    Настраивается на странице «Настройки»; пусто = фильтр выключен."""
+    return json.loads(storage.get_setting("employer_blacklist", "[]"))
 
 
 def get_superjob_config(cfg: dict) -> SuperJobConfig | None:
@@ -346,6 +353,7 @@ def cmd_score(cfg: dict) -> None:
 
     priority_lines = get_priority_metro_lines(storage)
     stop_words = [w.lower() for w in get_stop_words(storage)]
+    employer_blacklist = get_employer_blacklist(storage)
     # реальные расхождения решение/рекомендация — один раз на весь прогон,
     # не на каждую вакансию заново (список меняется не так часто)
     corrections_note = build_corrections_note(storage.disagreements())
@@ -369,7 +377,7 @@ def cmd_score(cfg: dict) -> None:
 
             # минус-слова: если сработали — сразу в архив, без похода в LLM (экономим
             # токены). Пишем синтетический score, иначе unscored() вернёт вакансию снова.
-            hit = next((w for w in stop_words if w in text.lower()), None)
+            hit = find_block_reason(text, row["employer"], stop_words, employer_blacklist)
             if hit is not None:
                 storage.save_score(
                     row["id"],
@@ -377,17 +385,17 @@ def cmd_score(cfg: dict) -> None:
                         "fit_score": 0,
                         "track": "B",
                         "salary_fit": "не указана",
-                        "red_flags": [f"минус-слово: {hit}"],
-                        "rationale": f"Автоотсев по минус-слову «{hit}».",
+                        "red_flags": [hit],
+                        "rationale": f"Автоотсев: {hit}.",
                         "recommend": "skip",
                         "ats_keywords": [],
                     },
                     metro,
                 )
-                storage.set_decision(row["id"], "not_fit", f"минус-слово: {hit}")
+                storage.set_decision(row["id"], "not_fit", hit)
                 storage.set_liked(row["id"], False)
                 storage.mark_status(row["id"], "skip")
-                log.info("[%s/%s] %s — отсев по минус-слову «%s»", i, len(rows), row["name"], hit)
+                log.info("[%s/%s] %s — автоотсев: %s", i, len(rows), row["name"], hit)
                 storage.update_pipeline_run(run_id, done=i)
                 continue
 
@@ -604,6 +612,7 @@ def cmd_reassess_archive(cfg: dict, only_ids: set[str] | None = None, stage: str
 
     priority_lines = get_priority_metro_lines(storage)
     stop_words = [w.lower() for w in get_stop_words(storage)]
+    employer_blacklist = get_employer_blacklist(storage)
     corrections_note = build_corrections_note(storage.disagreements())
     auto_reject_max = int(storage.get_setting("auto_reject_max_score", "40"))
     storage.set_setting(REASSESS_STOP_SETTING, "0")
@@ -638,9 +647,9 @@ def cmd_reassess_archive(cfg: dict, only_ids: set[str] | None = None, stage: str
             station, line = get_metro(full)
             metro = {"station": station, "line": line, "priority": bool(line and line in priority_lines)}
 
-            hit = next((w for w in stop_words if w in text.lower()), None)
+            hit = find_block_reason(text, row["employer"], stop_words, employer_blacklist)
             if hit is not None:
-                # минус-слово всё ещё актуально — вакансия остаётся в архиве,
+                # причина автоотсева всё ещё актуальна — вакансия остаётся в архиве,
                 # к модели не идём (бесплатно и мгновенно), но обоснование
                 # обновляем, чтобы было видно, что переоценка реально прошла
                 storage.save_score(
@@ -649,8 +658,8 @@ def cmd_reassess_archive(cfg: dict, only_ids: set[str] | None = None, stage: str
                         "fit_score": 0,
                         "track": "B",
                         "salary_fit": "не указана",
-                        "red_flags": [f"минус-слово: {hit}"],
-                        "rationale": f"Автоотсев по минус-слову «{hit}» (переоценка архива).",
+                        "red_flags": [hit],
+                        "rationale": f"Автоотсев: {hit} (переоценка архива).",
                         "recommend": "skip",
                         "ats_keywords": [],
                     },
@@ -659,8 +668,8 @@ def cmd_reassess_archive(cfg: dict, only_ids: set[str] | None = None, stage: str
                 # решение не меняется (уже был в архиве), но причина обновляется —
                 # без этого decision_reason навсегда застревал бы на тексте самой
                 # первой оценки, даже если сейчас сработало другое минус-слово
-                storage.set_decision(row["id"], "not_fit", f"минус-слово: {hit} (переоценка архива)")
-                log.info("[%s/%s] %s — по-прежнему отсев по минус-слову «%s»", i, len(rows), row["name"], hit)
+                storage.set_decision(row["id"], "not_fit", f"{hit} (переоценка архива)")
+                log.info("[%s/%s] %s — по-прежнему автоотсев: %s", i, len(rows), row["name"], hit)
                 storage.update_pipeline_run(run_id, done=i)
                 continue
 
@@ -754,6 +763,7 @@ def cmd_rescore_current(cfg: dict) -> None:
 
     priority_lines = get_priority_metro_lines(storage)
     stop_words = [w.lower() for w in get_stop_words(storage)]
+    employer_blacklist = get_employer_blacklist(storage)
     auto_reject_max = int(storage.get_setting("auto_reject_max_score", "40"))
     storage.set_setting("corrections_reset_at", now_iso())
     corrections_note = build_corrections_note(storage.disagreements())
@@ -784,7 +794,7 @@ def cmd_rescore_current(cfg: dict) -> None:
             metro = {"station": station, "line": line, "priority": bool(line and line in priority_lines)}
             is_fit = row["decision"] == "fit"
 
-            hit = None if is_fit else next((w for w in stop_words if w in text.lower()), None)
+            hit = None if is_fit else find_block_reason(text, row["employer"], stop_words, employer_blacklist)
             if hit is not None:
                 storage.save_score(
                     row["id"],
@@ -792,18 +802,18 @@ def cmd_rescore_current(cfg: dict) -> None:
                         "fit_score": 0,
                         "track": "B",
                         "salary_fit": "не указана",
-                        "red_flags": [f"минус-слово: {hit}"],
-                        "rationale": f"Автоотсев по минус-слову «{hit}» (пересчёт).",
+                        "red_flags": [hit],
+                        "rationale": f"Автоотсев: {hit} (пересчёт).",
                         "recommend": "skip",
                         "ats_keywords": [],
                     },
                     metro,
                 )
-                storage.set_decision(row["id"], "not_fit", f"минус-слово: {hit} (пересчёт)")
+                storage.set_decision(row["id"], "not_fit", f"{hit} (пересчёт)")
                 storage.set_liked(row["id"], False)
                 storage.mark_status(row["id"], "skip")
                 auto_rejected += 1
-                log.info("[%s/%s] %s — отсев по минус-слову «%s»", i, len(rows), row["name"], hit)
+                log.info("[%s/%s] %s — автоотсев: %s", i, len(rows), row["name"], hit)
                 storage.update_pipeline_run(run_id, done=i)
                 continue
 

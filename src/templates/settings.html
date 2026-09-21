@@ -152,6 +152,16 @@
       Вакансии, где в названии или описании встречается любое из этих слов, сразу
       уходят в Архив без оценки — экономит токены на заведомо ненужном. Пусто —
       фильтр выключен.</p>
+    <br>
+    <label>Чёрный список работодателей (по одному на строку):<br>
+      <textarea name="employer_blacklist" rows="4" style="width:100%; max-width:24rem;
+                font-family:monospace; font-size:0.85rem; padding:0.5rem; box-sizing:border-box;"
+                >{{ employer_blacklist_text }}</textarea>
+    </label>
+    <p class="muted" style="margin:0.3rem 0 0;">
+      Если название работодателя содержит любую из этих строк (без учёта регистра),
+      вакансия сразу уходит в Архив без оценки. Работает так же, как минус-слова, но
+      по работодателю, а не по тексту вакансии. Пусто — фильтр выключен.</p>
     {% if stale_stop_words %}
     <div style="margin:0.6rem 0; padding:0.7rem 0.9rem; background:var(--warning-bg); border-radius:var(--radius-md);">
       <strong>Устаревшие минус-слова ({{ stale_stop_words_total }} вакансий)</strong>
