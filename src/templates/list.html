@@ -343,7 +343,8 @@ pollReassessStatus();
       <td>{{ v.track or "?" }}</td>
       <td>{{ v.salary_fit or "не указана" }}{% if v.salary_display %}<br><small>{{ v.salary_display }}</small>{% endif %}</td>
       <td><span class="badge badge-{{ v.recommend }}">{{ v.recommend_label }}</span></td>
-      <td class="flags">{{ v.red_flags | join(", ") }}</td>
+      <td class="flags">{{ v.red_flags | join(", ") }}
+        {%- if v.quality_flags %}{% if v.red_flags %}<br>{% endif %}<small class="muted" title="Сигналы «мёртвой» вакансии: считаются по базе, без модели">🕓 {{ v.quality_flags | join(", ") }}</small>{% endif %}</td>
       <td class="decision-cell">
         <button type="button" title="Подходит" onclick="decide('{{ v.id }}','fit',this)"
                 {% if v.decision == "fit" %}disabled{% endif %}>👍</button>

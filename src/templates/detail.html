@@ -34,6 +34,12 @@
   {% if v.red_flags %}
   <p class="flags">⚠ {{ v.red_flags | join(", ") }}</p>
   {% endif %}
+  {% if v.quality_flags %}
+  <p class="muted" style="margin:0.3rem 0;" title="Считается по базе, без модели — подсказка, а не приговор">
+    🕓 Сигналы «мёртвой» вакансии:
+    {% for f in v.quality_flags %}<span class="chip chip-neutral">{{ f }}</span> {% endfor %}
+  </p>
+  {% endif %}
   <p>{{ v.rationale }}</p>
   {% if v.ats_keywords %}
   <p style="margin-bottom:0;">

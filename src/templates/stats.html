@@ -40,6 +40,62 @@
 </div>
 {% endif %}
 
+<h2>Что даёт результат</h2>
+{% if source_yield %}
+<h3>По источникам</h3>
+<div class="chart-wrap flush">
+<table>
+  <thead><tr>
+    <th>Источник</th><th>Найдено</th><th>Подходит</th><th>Не подходит</th><th>В разборе</th>
+    <th>Ср. score</th><th>«Подходит» от оценённых</th>
+  </tr></thead>
+  <tbody>
+    {% for r in source_yield %}
+    <tr>
+      <td>{{ r.label }}</td><td>{{ r.total }}</td><td>{{ r.fit }}</td><td>{{ r.not_fit }}</td>
+      <td>{{ r.unsorted }}</td>
+      <td>{{ r.avg_score if r.avg_score is not none else "—" }}</td>
+      <td>{{ (r.fit_rate ~ "%") if r.fit_rate is not none else "—" }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="muted">
+  По всей истории. Если у источника много вакансий, но «Подходит» почти нет — он
+  засоряет очередь разбора; выключить его можно в Настройках.
+</p>
+{% endif %}
+
+<h3>По поисковым фразам</h3>
+{% if not query_yield %}
+<p>Пока нет данных — фразы запоминаются, начиная со следующего <code>fetch</code>.</p>
+{% else %}
+<div class="chart-wrap flush">
+<table>
+  <thead><tr>
+    <th>Фраза</th><th>Источник</th><th>Найдено</th><th>Подходит</th><th>Не подходит</th>
+    <th>В разборе</th><th>Ср. score</th><th>«Подходит» от оценённых</th>
+  </tr></thead>
+  <tbody>
+    {% for r in query_yield %}
+    <tr>
+      <td>{{ r.label }}</td><td>{{ r.source_label }}</td><td>{{ r.total }}</td><td>{{ r.fit }}</td>
+      <td>{{ r.not_fit }}</td><td>{{ r.unsorted }}</td>
+      <td>{{ r.avg_score if r.avg_score is not none else "—" }}</td>
+      <td>{{ (r.fit_rate ~ "%") if r.fit_rate is not none else "—" }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+<p class="muted">
+  Копится с момента появления этой таблицы. Вакансия, найденная несколькими фразами,
+  учитывается у каждой из них. Фразы без «Подходит» при большом числе найденного —
+  кандидаты на удаление из списка в Настройках.
+</p>
+{% endif %}
+
 <h2>Зарплата</h2>
 {% if not salary_stats %}
 <p>Пока нет вакансий с указанной зарплатой в рублях.</p>

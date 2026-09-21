@@ -6,9 +6,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Iterator
+
+from .quality import repost_key
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS vacancies (
@@ -121,6 +124,18 @@ CREATE TABLE IF NOT EXISTS resume_scores (
     ats_readability  TEXT,
     result_json      TEXT
 );
+
+-- какой поисковой фразой и на каком источнике нашли вакансию — по строке на
+-- (вакансия, источник, фраза): одну вакансию могут находить несколько фраз, а
+-- upsert_vacancy запоминает только первое обнаружение. Питает статистику
+-- «По поисковым фразам» на /stats; копится с момента появления таблицы.
+CREATE TABLE IF NOT EXISTS vacancy_hits (
+    vacancy_id     TEXT,
+    source         TEXT,
+    query          TEXT,
+    first_seen_at  TEXT,
+    PRIMARY KEY (vacancy_id, source, query)
+);
 """
 
 # Колонки, добавленные после первого релиза схемы — для уже существующих БД
@@ -219,6 +234,54 @@ class Storage:
                 },
             )
         return existing is None
+
+    def repost_counts(self) -> dict[tuple[str, str], int]:
+        """{(работодатель, название) в нижнем регистре: сколько раз встречается в
+        базе} — только пары, повторяющиеся больше одного раза. Для сигнала
+        «повторная публикация» (см. quality.quality_signals)."""
+        with self._conn() as conn:
+            rows = conn.execute("SELECT employer, name FROM vacancies").fetchall()
+        counts = Counter(repost_key(r["employer"], r["name"]) for r in rows)
+        return {k: n for k, n in counts.items() if n > 1 and k[0] and k[1]}
+
+    def record_hit(self, vacancy_id: str, source: str, query: str) -> None:
+        """Запоминает, что `query` на `source` нашла эту вакансию (в том числе
+        уже известную) — см. vacancy_hits в SCHEMA."""
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO vacancy_hits (vacancy_id, source, query, first_seen_at) "
+                "VALUES (?, ?, ?, ?)",
+                (vacancy_id, source, query, now_iso()),
+            )
+
+    _STATS_COLUMNS = """
+        COUNT(*) AS total,
+        SUM(CASE WHEN v.score IS NOT NULL THEN 1 ELSE 0 END) AS scored,
+        SUM(CASE WHEN v.decision = 'fit' THEN 1 ELSE 0 END) AS fit,
+        SUM(CASE WHEN v.decision = 'not_fit' THEN 1 ELSE 0 END) AS not_fit,
+        SUM(CASE WHEN v.score IS NOT NULL AND v.decision IS NULL THEN 1 ELSE 0 END) AS unsorted,
+        AVG(v.score) AS avg_score
+    """
+
+    def source_stats(self) -> list[sqlite3.Row]:
+        """Сколько вакансий каждого источника и чем они закончились (Подходит /
+        Не подходит / ещё в Разборе) — считается по всей истории, колонка
+        source есть у каждой вакансии."""
+        with self._conn() as conn:
+            return conn.execute(
+                f"SELECT COALESCE(v.source, 'hh') AS source, {self._STATS_COLUMNS} "
+                "FROM vacancies v GROUP BY COALESCE(v.source, 'hh') ORDER BY total DESC"
+            ).fetchall()
+
+    def query_stats(self) -> list[sqlite3.Row]:
+        """То же по поисковым фразам (vacancy_hits) — только за время, что
+        хиты копятся; вакансия, найденная несколькими фразами, считается у каждой."""
+        with self._conn() as conn:
+            return conn.execute(
+                f"SELECT h.source AS source, h.query AS query, {self._STATS_COLUMNS} "
+                "FROM vacancy_hits h JOIN vacancies v ON v.id = h.vacancy_id "
+                "GROUP BY h.source, h.query ORDER BY total DESC"
+            ).fetchall()
 
     def unscored(self) -> list[sqlite3.Row]:
         with self._conn() as conn:

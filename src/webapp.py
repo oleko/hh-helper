@@ -53,6 +53,7 @@ from .main import (
     refresh_vacancy_status,
     stale_minus_word_stats,
 )
+from .quality import quality_signals, repost_key
 from .scorer import build_corrections_note, get_metro, score_vacancy, vacancy_to_text
 from .resume_fetch import ResumeFetchError, fetch_resume_text, parse_resume_url
 from .sources import get_full_vacancy, get_vacancy_status, parse_vacancy_url
@@ -103,9 +104,11 @@ def _format_salary_range(row) -> str | None:
     return f"до {_format_rur(hi)} {label}".strip()
 
 
-def _row_to_view(row, out_dir: Path | None = None) -> dict:
+def _row_to_view(row, out_dir: Path | None = None, repost_counts: dict | None = None) -> dict:
     has_tailor = bool(out_dir) and (out_dir / row["id"] / "resume_notes.md").exists()
+    repost_count = (repost_counts or {}).get(repost_key(row["employer"], row["name"]), 0)
     return {
+        "quality_flags": quality_signals(row, repost_count),
         "has_tailor": has_tailor,
         "id": row["id"],
         "name": row["name"],
@@ -282,8 +285,31 @@ def create_app(cfg: dict) -> Flask:
             for r in storage.recent_fetch_runs(14)
         ]
 
+        def _yield_view(r, label: str) -> dict:
+            scored = r["scored"] or 0
+            return {
+                "label": label,
+                "total": r["total"],
+                "scored": scored,
+                "fit": r["fit"] or 0,
+                "not_fit": r["not_fit"] or 0,
+                "unsorted": r["unsorted"] or 0,
+                "avg_score": round(r["avg_score"]) if r["avg_score"] is not None else None,
+                "fit_rate": round((r["fit"] or 0) / scored * 100) if scored else None,
+            }
+
+        source_yield = [
+            _yield_view(r, _SOURCE_LABELS.get(r["source"], r["source"])) for r in storage.source_stats()
+        ]
+        query_yield = [
+            _yield_view(r, r["query"]) | {"source_label": _SOURCE_LABELS.get(r["source"], r["source"])}
+            for r in storage.query_stats()
+        ]
+
         return render_template(
             "stats.html",
+            source_yield=source_yield,
+            query_yield=query_yield,
             days=days,
             salary_stats=salary_stats,
             salary_buckets=salary_buckets,
@@ -328,7 +354,8 @@ def create_app(cfg: dict) -> Flask:
             status=status, min_score=min_score, decision=decision, sort=sort,
             limit=PAGE_SIZE, offset=(page_num - 1) * PAGE_SIZE, hide_archived=hide_archived, search=search,
         )
-        vacancies = [_row_to_view(r, out_dir) for r in rows]
+        repost_counts = storage.repost_counts()
+        vacancies = [_row_to_view(r, out_dir, repost_counts) for r in rows]
         pipeline_runs = (
             [dict(r) for r in storage.latest_pipeline_runs(3)] if page == "unsorted" else None
         )
@@ -902,7 +929,7 @@ def create_app(cfg: dict) -> Flask:
         letter = letter_path.read_text(encoding="utf-8") if letter_path.exists() else None
         return render_template(
             "detail.html",
-            v=_row_to_view(row, out_dir),
+            v=_row_to_view(row, out_dir, storage.repost_counts()),
             description_html=description_html,
             unavailable_notice=unavailable_notice,
             docx_warning=request.args.get("docx_warning") == "1",

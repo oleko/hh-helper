@@ -253,6 +253,7 @@ def cmd_fetch(cfg: dict) -> None:
                 for v in items:
                     if storage.upsert_vacancy(v, source="hh"):
                         new_count += 1
+                    storage.record_hit(v["id"], "hh", query)
                 log.info("  всего найдено: %s, новых: %s", len(items), new_count)
                 total_new += new_count
                 total_found += len(items)
@@ -294,6 +295,7 @@ def cmd_fetch(cfg: dict) -> None:
                 for v in items:
                     if storage.upsert_vacancy(v, source="superjob"):
                         new_count += 1
+                    storage.record_hit(v["id"], "superjob", query)
                 log.info("  всего найдено: %s, новых: %s", len(items), new_count)
                 total_new += new_count
                 total_found += len(items)
@@ -317,6 +319,7 @@ def cmd_fetch(cfg: dict) -> None:
                 for v in items:
                     if storage.upsert_vacancy(v, source="habr"):
                         new_count += 1
+                    storage.record_hit(v["id"], "habr", query)
                 log.info("  всего найдено: %s, новых: %s", len(items), new_count)
                 total_new += new_count
                 total_found += len(items)
