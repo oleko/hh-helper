@@ -18,6 +18,8 @@
   python -m src.main cleanup-stale-stop-words — точечно пересчитывает только вакансии,
                                              отклонённые по минус-слову, которого больше
                                              нет в активном списке (см. /settings)
+  python -m src.main rescore-current      — забыть поправки и пересчитать «Разбор» + «Подходит»
+                                             (кнопка «Сбросить и пересчитать» в /settings)
   python -m src.main backup               — резервная копия БД в ./backups/, хранит последние 7
 
 Типичный сценарий (например, из cron раз в день):
@@ -47,7 +49,7 @@ from .geo import habr_city_for_area
 from .habr_client import HabrClient
 from .hh_client import HHClient, HHConfig
 from .llm_provider import get_provider
-from .storage import Storage
+from .storage import Storage, now_iso
 from .superjob_client import SuperJobClient, SuperJobConfig
 from .sources import get_full_vacancy, get_vacancy_status
 from .yandex_client import YandexConfig
@@ -728,6 +730,100 @@ def cmd_cleanup_stale_stop_words(cfg: dict) -> None:
     cmd_reassess_archive(cfg, only_ids=all_ids, stage="cleanup_stop_words")
 
 
+def cmd_rescore_current(cfg: dict) -> None:
+    """Кнопка «Сбросить и пересчитать» (/settings): забывает накопленные
+    поправки (corrections_reset_at — см. Storage.disagreements) и заново
+    оценивает «Разбор» + «Подходит» по актуальным базе/минус-словам/порогу.
+
+    Оценка перезаписывается на месте по одной вакансии (при остановке/ошибке
+    остаётся старая валидная). Решения человека не ломаем: «Разбор» проходит
+    полную автотриажку как в cmd_score, а «Подходит» остаётся «Подходит» при
+    любом новом score и минус-слова к нему не применяются (синтетический
+    score 0 затёр бы реальную оценку вакансии, которую человек отметил сам).
+    Останавливается тем же флагом REASSESS_STOP_SETTING, что и переоценка архива."""
+    hh = HHClient(get_hh_config(cfg))
+    sj_cfg = get_superjob_config(cfg)
+    sj = SuperJobClient(sj_cfg) if sj_cfg else None
+    habr = HabrClient()
+    storage = Storage(cfg["paths"]["db"])
+    career_base = load_career_base(cfg["paths"]["career_base_md"])
+    provider = get_provider(cfg, "score", storage)
+
+    priority_lines = get_priority_metro_lines(storage)
+    stop_words = [w.lower() for w in get_stop_words(storage)]
+    auto_reject_max = int(storage.get_setting("auto_reject_max_score", "40"))
+    storage.set_setting("corrections_reset_at", now_iso())
+    corrections_note = build_corrections_note(storage.disagreements())
+    storage.set_setting(REASSESS_STOP_SETTING, "0")
+
+    rows = storage.list_rescore_candidates()
+    log.info("К пересчёту: %s вакансий из «Разбора» и «Подходит»", len(rows))
+    run_id = storage.start_pipeline_run("rescore", total=len(rows))
+    auto_rejected = 0
+    try:
+        for i, row in enumerate(rows, 1):
+            if storage.get_setting(REASSESS_STOP_SETTING) == "1":
+                storage.set_setting(REASSESS_STOP_SETTING, "0")
+                storage.finish_pipeline_run(
+                    run_id, "stopped",
+                    f"остановлено пользователем: пересчитано {i - 1}/{len(rows)}, "
+                    f"отправлено в «Архив»: {auto_rejected}",
+                )
+                log.info("Пересчёт остановлен пользователем на %s/%s", i - 1, len(rows))
+                return
+            try:
+                full = get_full_vacancy(hh, sj, row["id"], row["source"], habr=habr)
+            except Exception as e:  # noqa: BLE001
+                log.warning("Не удалось получить полную карточку %s: %s. Оцениваю по сниппету.", row["id"], e)
+                full = json.loads(row["raw_json"])
+            text = vacancy_to_text(full, priority_lines)
+            station, line = get_metro(full)
+            metro = {"station": station, "line": line, "priority": bool(line and line in priority_lines)}
+            is_fit = row["decision"] == "fit"
+
+            hit = None if is_fit else next((w for w in stop_words if w in text.lower()), None)
+            if hit is not None:
+                storage.save_score(
+                    row["id"],
+                    {
+                        "fit_score": 0,
+                        "track": "B",
+                        "salary_fit": "не указана",
+                        "red_flags": [f"минус-слово: {hit}"],
+                        "rationale": f"Автоотсев по минус-слову «{hit}» (пересчёт).",
+                        "recommend": "skip",
+                        "ats_keywords": [],
+                    },
+                    metro,
+                )
+                storage.set_decision(row["id"], "not_fit", f"минус-слово: {hit} (пересчёт)")
+                storage.set_liked(row["id"], False)
+                storage.mark_status(row["id"], "skip")
+                auto_rejected += 1
+                log.info("[%s/%s] %s — отсев по минус-слову «%s»", i, len(rows), row["name"], hit)
+                storage.update_pipeline_run(run_id, done=i)
+                continue
+
+            result = score_vacancy(provider, career_base, text, corrections_note)
+            storage.record_token_usage(provider.name, "score", provider.last_usage)
+            storage.save_score(row["id"], result, metro)
+            fit_score = result.get("fit_score")
+            if not is_fit and fit_score is not None and fit_score <= auto_reject_max:
+                storage.set_decision(row["id"], "not_fit", f"автоматически: fit_score {fit_score} ≤ {auto_reject_max} (пересчёт)")
+                storage.set_liked(row["id"], False)
+                storage.mark_status(row["id"], "skip")
+                auto_rejected += 1
+            log.info(
+                "[%s/%s] %s — score=%s recommend=%s",
+                i, len(rows), row["name"], fit_score, result.get("recommend"),
+            )
+            storage.update_pipeline_run(run_id, done=i)
+    except Exception as e:
+        storage.finish_pipeline_run(run_id, "error", str(e))
+        raise
+    storage.finish_pipeline_run(run_id, "done", f"пересчитано: {len(rows)}, отправлено в «Архив»: {auto_rejected}")
+
+
 def cmd_backup(cfg: dict, keep: int | None = None) -> None:
     """Резервная копия БД через штатный sqlite3 .backup() API (безопасно даже
     если БД в этот момент кем-то читается/пишется — обычный cp так не умеет).
@@ -805,6 +901,7 @@ def main() -> None:
     sub.add_parser("check-archive")
     sub.add_parser("reassess-archive")
     sub.add_parser("cleanup-stale-stop-words")
+    sub.add_parser("rescore-current")
     sub.add_parser("backup")
 
     args = parser.parse_args()
@@ -834,6 +931,8 @@ def main() -> None:
         cmd_reassess_archive(cfg)
     elif args.command == "cleanup-stale-stop-words":
         cmd_cleanup_stale_stop_words(cfg)
+    elif args.command == "rescore-current":
+        cmd_rescore_current(cfg)
     elif args.command == "backup":
         cmd_backup(cfg)
     else:

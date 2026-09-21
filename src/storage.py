@@ -596,18 +596,41 @@ class Storage:
 
     def disagreements(self, limit: int = 8) -> list[sqlite3.Row]:
         """Вакансии, где твоё решение (fit/not_fit) разошлось с рекомендацией
-        модели — сырьё для few-shot подсказки в промпте скоринга."""
+        модели — сырьё для few-shot подсказки в промпте скоринга.
+
+        Если задана настройка corrections_reset_at (кнопка «Сбросить и пересчитать»
+        в /settings), расхождения со scored_at не позже этого момента «забыты»."""
+        reset_at = self.get_setting("corrections_reset_at")
+        since_sql = " AND scored_at > ?" if reset_at else ""
+        params: list[Any] = [reset_at] if reset_at else []
         with self._conn() as conn:
             return conn.execute(
-                """
+                f"""
                 SELECT * FROM vacancies
-                WHERE (decision = 'fit' AND recommend != 'respond')
-                   OR (decision = 'not_fit' AND recommend != 'skip')
+                WHERE ((decision = 'fit' AND recommend != 'respond')
+                   OR (decision = 'not_fit' AND recommend != 'skip')){since_sql}
                 ORDER BY scored_at DESC
                 LIMIT ?
                 """,
-                (limit,),
+                (*params, limit),
             ).fetchall()
+
+    _RESCORE_WHERE = (
+        "WHERE score IS NOT NULL AND (decision IS NULL OR decision = 'fit') "
+        "AND (archived = 0 OR archived IS NULL)"
+    )
+
+    def list_rescore_candidates(self) -> list[sqlite3.Row]:
+        """«Разбор» + «Подходит», не снятые с публикации — то, что пересчитывает
+        кнопка «Сбросить и пересчитать» (cmd_rescore_current)."""
+        with self._conn() as conn:
+            return conn.execute(
+                f"SELECT * FROM vacancies {self._RESCORE_WHERE} ORDER BY published_at DESC"
+            ).fetchall()
+
+    def count_rescore_candidates(self) -> int:
+        with self._conn() as conn:
+            return conn.execute(f"SELECT COUNT(*) AS cnt FROM vacancies {self._RESCORE_WHERE}").fetchone()["cnt"]
 
     def mark_status(self, vacancy_id: str, status: str) -> None:
         with self._conn() as conn:

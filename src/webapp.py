@@ -483,6 +483,29 @@ def create_app(cfg: dict) -> Flask:
         _run_in_background("cleanup-stale-stop-words")
         return jsonify({"ok": True})
 
+    @app.get("/settings/rescore/estimate")
+    def settings_rescore_estimate():
+        """Объём/стоимость пересчёта «Разбора» + «Подходит» — под confirm() на
+        кнопке «Сбросить и пересчитать», до запуска дорогого прогона."""
+        count = storage.count_rescore_candidates()
+        avg_tokens = storage.avg_task_tokens("score")
+        return jsonify({
+            "ok": True,
+            "count": count,
+            "est_tokens": int(count * avg_tokens) if avg_tokens else None,
+            "est_minutes": round(count * 4 / 60) if count else 0,
+        })
+
+    @app.post("/settings/rescore")
+    def settings_rescore():
+        """Забыть накопленные поправки и пересчитать «Разбор» + «Подходит» (см.
+        cmd_rescore_current) — фоновый subprocess под общим guard'ом на
+        конкурентный прогон. Останавливается через /archive/reassess/stop."""
+        if _pipeline_busy():
+            abort(409, "Прогон уже выполняется.")
+        _run_in_background("rescore-current")
+        return jsonify({"ok": True})
+
     @app.get("/settings")
     def settings_page():
         backup_keep_count = int(storage.get_setting("backup_keep_count", "7"))

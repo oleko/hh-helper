@@ -218,6 +218,22 @@
   </form>
 </div>
 
+<h3>Сброс и пересчёт</h3>
+<div class="chart-wrap">
+  <p>Поменял карьерную базу, минус-слова, порог или поисковые фразы — старые оценки
+     устарели. Кнопка забывает накопленные «поправки» (твои прошлые расхождения с
+     моделью, которые подмешиваются в промпт) и заново оценивает все вакансии из
+     «Разбора» и «Подходит».</p>
+  <p class="muted" style="margin:0.2rem 0 0.6rem;">
+     «Архив» и снятые с публикации не трогаются. Твои решения сохраняются: то, что было
+     в «Подходит», там и остаётся (обновляется только оценка), а неразобранное с оценкой
+     не выше порога уходит в «Архив», как при обычном <code>score</code>.
+     Это платный вызов модели на каждую вакансию — перед запуском покажу объём.</p>
+  <button type="button" id="rescore-btn" onclick="rescoreCurrent()">🔄 Сбросить и пересчитать</button>
+  <button type="button" id="rescore-stop-btn" onclick="stopRescore()" style="display:none;">⏹ Остановить</button>
+  <span id="rescore-msg" class="muted"></span>
+</div>
+
 <h3>Бэкапы базы</h3>
 <div class="chart-wrap">
   <p>Сколько последних резервных копий базы хранить (старые лишние удаляются
@@ -438,6 +454,98 @@ async function pollCleanupStaleStatus() {
   }
 }
 pollCleanupStaleStatus();
+
+async function rescoreCurrent() {
+  const startBtn = document.getElementById("rescore-btn");
+  const stopBtn = document.getElementById("rescore-stop-btn");
+  const msg = document.getElementById("rescore-msg");
+  startBtn.disabled = true;
+  msg.textContent = "Считаю объём…";
+  try {
+    const est = await (await fetch("/settings/rescore/estimate")).json();
+    if (!est.ok || !est.count) {
+      msg.textContent = est.ok ? "Нет вакансий в «Разборе» и «Подходит» для пересчёта." : "Не удалось получить оценку.";
+      startBtn.disabled = false;
+      return;
+    }
+    const tokensText = est.est_tokens
+      ? `~${Math.round(est.est_tokens / 1000)}к токенов`
+      : "оценка токенов недоступна (ещё не было ни одного скоринга)";
+    const ok = confirm(
+      `Будет пересчитано ~${est.count} вакансий из «Разбора» и «Подходит», ${tokensText}, ` +
+      `ориентировочно ~${est.est_minutes} мин. Накопленные поправки будут забыты. ` +
+      "Идёт в фоне, можно остановить — уже пересчитанное сохранится. Продолжить?"
+    );
+    if (!ok) {
+      msg.textContent = "";
+      startBtn.disabled = false;
+      return;
+    }
+    msg.textContent = "Запускаю…";
+    const resp = await fetch("/settings/rescore", {method: "POST"});
+    if (resp.status === 409) {
+      msg.textContent = "Уже выполняется другой прогон — попробуй позже.";
+      startBtn.disabled = false;
+      return;
+    }
+    const data = await resp.json();
+    if (!data.ok) {
+      msg.textContent = "Ошибка: " + (data.msg || "неизвестная");
+      startBtn.disabled = false;
+      return;
+    }
+    startBtn.style.display = "none";
+    stopBtn.style.display = "";
+    stopBtn.disabled = false;
+    msg.textContent = "Запущено, прогресс — на главной.";
+    rescoreTracking = true;
+    pollRescoreStatus();
+  } catch (e) {
+    msg.textContent = "Ошибка запроса: " + e;
+    startBtn.disabled = false;
+  }
+}
+
+async function stopRescore() {
+  const stopBtn = document.getElementById("rescore-stop-btn");
+  const msg = document.getElementById("rescore-msg");
+  stopBtn.disabled = true;
+  msg.textContent = "Останавливаю…";
+  try {
+    // тот же флаг остановки, что и у переоценки архива
+    const data = await (await fetch("/archive/reassess/stop", {method: "POST"})).json();
+    msg.textContent = data.ok
+      ? "Останавливаю — доработает текущую вакансию и выйдет, уже пересчитанное сохранено."
+      : "Не удалось остановить.";
+  } catch (e) {
+    msg.textContent = "Ошибка запроса: " + e;
+    stopBtn.disabled = false;
+  }
+}
+
+// как у pollCleanupStaleStatus: reload только если мы реально видели прогон running
+let rescoreTracking = false;
+async function pollRescoreStatus() {
+  const msg = document.getElementById("rescore-msg");
+  try {
+    const runs = await (await fetch("/api/pipeline-status")).json();
+    const latest = runs[0];
+    const running = !!(latest && latest.stage === "rescore" && latest.status === "running");
+    if (running) {
+      rescoreTracking = true;
+      document.getElementById("rescore-btn").style.display = "none";
+      document.getElementById("rescore-stop-btn").style.display = "";
+      msg.textContent = `Выполняется: ${latest.done}/${latest.total || "?"}`;
+      setTimeout(pollRescoreStatus, 4000);
+    } else if (rescoreTracking) {
+      rescoreTracking = false;
+      location.reload();
+    }
+  } catch (e) {
+    setTimeout(pollRescoreStatus, 4000);
+  }
+}
+pollRescoreStatus();
 
 async function runNow() {
   const btn = document.getElementById("run-now-btn");
