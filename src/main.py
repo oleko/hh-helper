@@ -354,6 +354,7 @@ def cmd_score(cfg: dict) -> None:
     priority_lines = get_priority_metro_lines(storage)
     stop_words = [w.lower() for w in get_stop_words(storage)]
     employer_blacklist = get_employer_blacklist(storage)
+    detailed = storage.detailed_scoring_enabled()
     # реальные расхождения решение/рекомендация — один раз на весь прогон,
     # не на каждую вакансию заново (список меняется не так часто)
     corrections_note = build_corrections_note(storage.disagreements())
@@ -399,7 +400,7 @@ def cmd_score(cfg: dict) -> None:
                 storage.update_pipeline_run(run_id, done=i)
                 continue
 
-            result = score_vacancy(provider, career_base, text, corrections_note)
+            result = score_vacancy(provider, career_base, text, corrections_note, detailed=detailed)
             storage.record_token_usage(provider.name, "score", provider.last_usage)
             storage.save_score(row["id"], result, metro)
             fit_score = result.get("fit_score")
@@ -613,6 +614,7 @@ def cmd_reassess_archive(cfg: dict, only_ids: set[str] | None = None, stage: str
     priority_lines = get_priority_metro_lines(storage)
     stop_words = [w.lower() for w in get_stop_words(storage)]
     employer_blacklist = get_employer_blacklist(storage)
+    detailed = storage.detailed_scoring_enabled()
     corrections_note = build_corrections_note(storage.disagreements())
     auto_reject_max = int(storage.get_setting("auto_reject_max_score", "40"))
     storage.set_setting(REASSESS_STOP_SETTING, "0")
@@ -673,7 +675,7 @@ def cmd_reassess_archive(cfg: dict, only_ids: set[str] | None = None, stage: str
                 storage.update_pipeline_run(run_id, done=i)
                 continue
 
-            result = score_vacancy(provider, career_base, text, corrections_note)
+            result = score_vacancy(provider, career_base, text, corrections_note, detailed=detailed)
             storage.record_token_usage(provider.name, "score", provider.last_usage)
             storage.save_score(row["id"], result, metro)
             fit_score = result.get("fit_score")
@@ -764,6 +766,7 @@ def cmd_rescore_current(cfg: dict) -> None:
     priority_lines = get_priority_metro_lines(storage)
     stop_words = [w.lower() for w in get_stop_words(storage)]
     employer_blacklist = get_employer_blacklist(storage)
+    detailed = storage.detailed_scoring_enabled()
     auto_reject_max = int(storage.get_setting("auto_reject_max_score", "40"))
     storage.set_setting("corrections_reset_at", now_iso())
     corrections_note = build_corrections_note(storage.disagreements())
@@ -817,7 +820,7 @@ def cmd_rescore_current(cfg: dict) -> None:
                 storage.update_pipeline_run(run_id, done=i)
                 continue
 
-            result = score_vacancy(provider, career_base, text, corrections_note)
+            result = score_vacancy(provider, career_base, text, corrections_note, detailed=detailed)
             storage.record_token_usage(provider.name, "score", provider.last_usage)
             storage.save_score(row["id"], result, metro)
             fit_score = result.get("fit_score")

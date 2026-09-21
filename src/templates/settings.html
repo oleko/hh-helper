@@ -228,6 +228,28 @@
   </form>
 </div>
 
+<h3>Подробная оценка</h3>
+<div class="chart-wrap">
+  <p>Когда включено, модель при оценке ещё и разбирает требования вакансии по
+     строкам: цитата из вакансии, насколько оно важное и есть ли у тебя такой
+     опыт (с подтверждением из карьерной базы). Таблица видна на карточке вакансии.</p>
+  <div class="switch-row">
+    <form method="post" action="{{ url_for('settings_detailed_scoring') }}">
+      <input type="hidden" name="action" value="{{ 'disable' if detailed_scoring else 'enable' }}">
+      <label class="switch">
+        <input type="checkbox" {{ "checked" if detailed_scoring }} onchange="this.form.submit()">
+        <span class="slider"></span>
+      </label>
+    </form>
+    <span>Подробная оценка — {{ "включена" if detailed_scoring else "выключена" }}</span>
+  </div>
+  <p class="muted" style="margin:0.4rem 0 0;">
+    Расходует примерно вдвое больше токенов на каждую оценку, поэтому по умолчанию
+    выключена. Действует на новые оценки; у уже оценённых вакансий разбор появится
+    после переоценки (например, кнопкой «Сбросить и пересчитать» ниже).
+  </p>
+</div>
+
 <h3>Сброс и пересчёт</h3>
 <div class="chart-wrap">
   <p>Поменял карьерную базу, минус-слова, порог или поисковые фразы — старые оценки

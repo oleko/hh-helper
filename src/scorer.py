@@ -121,8 +121,43 @@ def build_corrections_note(rows: list) -> str:
     return "\n".join(lines)
 
 
+DETAILED_ADDENDUM = """
+
+ПОДРОБНЫЙ РЕЖИМ. Дополнительно к схеме выше добавь в JSON поле "requirements" —
+список из не более чем 10 главных требований вакансии, по одному объекту:
+
+  {"requirement": "<дословная цитата из вакансии>",
+   "importance": "critical" | "high" | "meaningful" | "preferred",
+   "evidence_type": "stated" | "structural" | "inferred",
+   "match": "strong" | "partial" | "gap",
+   "evidence": "<дословная цитата из карьерной базы, подтверждающая совпадение, или пустая строка>"}
+
+Правила:
+- Сначала для каждого требования определи requirement, importance и evidence_type ТОЛЬКО
+  по тексту вакансии, не оглядываясь на кандидата, и лишь затем match и evidence по
+  карьерной базе — чтобы удобное совпадение не завышало важность требования.
+- evidence_type: "stated" — требование прямо названо обязательным/ключевым в вакансии;
+  "structural" — следует из структуры (стоит в заголовке, повторяется, вынесено в раздел
+  «Требования»); "inferred" — твой вывод из общего знания о рынке.
+- importance "critical" и "high" разрешены ТОЛЬКО при evidence_type "stated" или
+  "structural". Требование с evidence_type "inferred" не может быть выше "meaningful".
+- requirement и evidence — дословные цитаты, не пересказ: evidence копируй фрагментом
+  из карьерной базы (например «ROMI 2,04x, CPL −37%»), без вводных слов вроде
+  «Кандидат имеет опыт…». Если подтверждения в карьерной базе нет — match "gap",
+  evidence пустая строка.
+- "critical" — только то, без чего вакансия не закрывается (не более 3 требований на
+  вакансию); остальное — "high", "meaningful" или "preferred". Не ставь "critical"
+  всем подряд.
+- Общий fit_score по-прежнему твоя целостная оценка, а не среднее по строкам.
+"""
+
+
 def score_vacancy(
-    provider: LLMProvider, career_base_md: str, vacancy_text: str, corrections_note: str = ""
+    provider: LLMProvider,
+    career_base_md: str,
+    vacancy_text: str,
+    corrections_note: str = "",
+    detailed: bool = False,
 ) -> dict:
     user_content = (
         f"КАРЬЕРНАЯ БАЗА КАНДИДАТА:\n{career_base_md}\n\n"
@@ -130,7 +165,8 @@ def score_vacancy(
         + f"---\n\nТЕКСТ ВАКАНСИИ:\n<<<ВАКАНСИЯ\n{vacancy_text}\nВАКАНСИЯ>>>\n\n"
         "Верни JSON по схеме из системного промпта."
     )
-    raw = provider.complete(SYSTEM_PROMPT, user_content, max_tokens=800, temperature=0.2)
+    system = SYSTEM_PROMPT + DETAILED_ADDENDUM if detailed else SYSTEM_PROMPT
+    raw = provider.complete(system, user_content, max_tokens=1800 if detailed else 800, temperature=0.2)
     try:
         return _extract_json(raw)
     except json.JSONDecodeError as e:

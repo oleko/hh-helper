@@ -41,6 +41,30 @@
   </p>
   {% endif %}
   <p>{{ v.rationale }}</p>
+  {% if v.requirements %}
+  {% set imp_labels = {"critical": "обязательное", "high": "важное", "meaningful": "существенное", "preferred": "желательное"} %}
+  {% set match_labels = {"strong": "✅ совпадает", "partial": "🟡 частично", "gap": "❌ пробел"} %}
+  {% set type_labels = {"stated": "прямо в вакансии", "structural": "по структуре текста", "inferred": "вывод модели"} %}
+  <details style="margin:0.6rem 0;" open>
+    <summary style="cursor:pointer; font-weight:600;">Требования вакансии</summary>
+    <div class="chart-wrap flush" style="margin-top:0.5rem;">
+    <table>
+      <thead><tr><th>Требование</th><th>Важность</th><th>Есть у тебя</th><th>Подтверждение из базы</th></tr></thead>
+      <tbody>
+        {% for r in v.requirements if r is mapping %}
+        <tr>
+          <td>{{ r.requirement }}</td>
+          <td>{{ imp_labels.get(r.importance, r.importance) }}<br>
+              <small class="muted">{{ type_labels.get(r.evidence_type, r.evidence_type) }}</small></td>
+          <td>{{ match_labels.get(r.match, r.match) }}</td>
+          <td><small>{{ r.evidence or "—" }}</small></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </details>
+  {% endif %}
   {% if v.ats_keywords %}
   <p style="margin-bottom:0;">
     <span class="muted">Ключевые слова для HR/ATS:</span><br>

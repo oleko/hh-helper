@@ -137,6 +137,7 @@ def _row_to_view(row, out_dir: Path | None = None, repost_counts: dict | None = 
         "source": row["source"] or "hh",
         "source_label": _SOURCE_LABELS.get(row["source"] or "hh", row["source"]),
         "ats_keywords": json.loads(row["ats_keywords"] or "[]"),
+        "requirements": json.loads(row["requirements"] or "[]"),
     }
 
 
@@ -542,6 +543,7 @@ def create_app(cfg: dict) -> Flask:
         source_superjob_enabled = storage.get_setting("source_superjob_enabled", "1") == "1"
         source_habr_enabled = storage.get_setting("source_habr_enabled", "0") == "1"
         auto_reject_max_score = int(storage.get_setting("auto_reject_max_score", "40"))
+        detailed_scoring = storage.detailed_scoring_enabled()
         search_area = storage.get_setting("search_area", "1")
         search_superjob_town = storage.get_setting("superjob_town", "4")
         search_salary_from = int(storage.get_setting("search_salary_from", "0") or 0)
@@ -559,6 +561,7 @@ def create_app(cfg: dict) -> Flask:
             search_queries_text=search_queries_text,
             stop_words_text=stop_words_text,
             employer_blacklist_text=employer_blacklist_text,
+            detailed_scoring=detailed_scoring,
             stale_stop_words={w: len(ids) for w, ids in stale_stop_words.items()},
             stale_stop_words_total=sum(len(ids) for ids in stale_stop_words.values()),
             run_in_progress=run_in_progress,
@@ -804,6 +807,14 @@ def create_app(cfg: dict) -> Flask:
         if source not in ("hh", "superjob", "habr") or action not in ("enable", "disable"):
             abort(400)
         storage.set_setting(f"source_{source}_enabled", "1" if action == "enable" else "0")
+        return redirect(url_for("settings_page"))
+
+    @app.post("/settings/detailed-scoring")
+    def settings_detailed_scoring():
+        action = request.form.get("action")
+        if action not in ("enable", "disable"):
+            abort(400)
+        storage.set_setting("detailed_scoring", "1" if action == "enable" else "0")
         return redirect(url_for("settings_page"))
 
     @app.post("/settings/career-base")
@@ -1077,7 +1088,9 @@ def create_app(cfg: dict) -> Flask:
         else:
             corrections_note = build_corrections_note(storage.disagreements())
             provider = get_provider(cfg, "score", storage)
-            result = score_vacancy(provider, career_state["text"], text, corrections_note)
+            result = score_vacancy(
+                provider, career_state["text"], text, corrections_note, detailed=storage.detailed_scoring_enabled()
+            )
             storage.record_token_usage(provider.name, "score", provider.last_usage)
             storage.save_score(vacancy_id, result, metro)
             fit_score = result.get("fit_score")
@@ -1174,7 +1187,9 @@ def create_app(cfg: dict) -> Flask:
         else:
             corrections_note = build_corrections_note(storage.disagreements())
             provider = get_provider(cfg, "score", storage)
-            result = score_vacancy(provider, career_state["text"], text, corrections_note)
+            result = score_vacancy(
+                provider, career_state["text"], text, corrections_note, detailed=storage.detailed_scoring_enabled()
+            )
             storage.record_token_usage(provider.name, "score", provider.last_usage)
             storage.save_score(vacancy_id, result, metro)
             fit_score = result.get("fit_score")

@@ -64,7 +64,10 @@ CREATE TABLE IF NOT EXISTS vacancies (
     origin              TEXT DEFAULT 'search',
     -- ключевые слова для HR/ATS-систем, которые выделила модель при скоринге
     -- (см. scorer.py) — JSON-список строк, показывается чипами на карточке
-    ats_keywords        TEXT
+    ats_keywords        TEXT,
+    -- разбор требований вакансии (JSON-список), только если при скоринге был
+    -- включён тумблер «Подробная оценка» — иначе '[]'; см. scorer.DETAILED_ADDENDUM
+    requirements        TEXT
 );
 
 CREATE TABLE IF NOT EXISTS daily_comments (
@@ -153,6 +156,7 @@ _MIGRATION_COLUMNS = {
     "source": "TEXT DEFAULT 'hh'",
     "origin": "TEXT DEFAULT 'search'",
     "ats_keywords": "TEXT",
+    "requirements": "TEXT",
 }
 
 
@@ -297,7 +301,7 @@ class Storage:
                 UPDATE vacancies SET score=?, track=?, salary_fit=?, red_flags=?,
                                       rationale=?, recommend=?, scored_at=?,
                                       metro_station=?, metro_line=?, metro_priority=?,
-                                      ats_keywords=?
+                                      ats_keywords=?, requirements=?
                 WHERE id=?
                 """,
                 (
@@ -312,9 +316,15 @@ class Storage:
                     metro.get("line"),
                     int(bool(metro.get("priority"))),
                     json.dumps(score.get("ats_keywords", []), ensure_ascii=False),
+                    json.dumps(score.get("requirements") or [], ensure_ascii=False),
                     vacancy_id,
                 ),
             )
+
+    def detailed_scoring_enabled(self) -> bool:
+        """Тумблер «Подробная оценка» в /settings (по умолчанию выключен): модель
+        дополнительно разбирает требования вакансии по строкам, ~2× токенов."""
+        return self.get_setting("detailed_scoring", "0") == "1"
 
     def top_for_digest(self, min_score: int, limit: int) -> list[sqlite3.Row]:
         with self._conn() as conn:
