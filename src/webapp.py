@@ -35,6 +35,7 @@ from .docx_export import build_resume_docx, extract_candidate_name
 from .filters import EMPLOYMENT_OPTIONS, EXPERIENCE_OPTIONS, SCHEDULE_OPTIONS
 from .geo import CITIES, flatten_hh_areas, flatten_superjob_towns
 from .habr_client import HabrApiError, HabrClient
+from .trudvsem_client import TrudvsemApiError, TrudvsemClient
 from .hh_client import HHApiError, HHClient
 from .llm_provider import get_provider
 from .main import (
@@ -63,7 +64,7 @@ from .superjob_client import SuperJobApiError, SuperJobClient
 from .superjob_client import prefixed_id as sj_prefixed_id
 from .tailor import generate_career_base_advice, generate_search_queries, score_resume, tailor_for_vacancy
 
-_SOURCE_ERRORS = (HHApiError, SuperJobApiError, HabrApiError)
+_SOURCE_ERRORS = (HHApiError, SuperJobApiError, HabrApiError, TrudvsemApiError)
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 
@@ -81,7 +82,7 @@ def _format_rur(value: float) -> str:
 
 
 _RECOMMEND_LABELS = {"respond": "Подходит", "consider": "Подумай", "skip": "Пропусти"}
-_SOURCE_LABELS = {"hh": "hh.ru", "superjob": "SuperJob", "habr": "Хабр Карьера"}
+_SOURCE_LABELS = {"hh": "hh.ru", "superjob": "SuperJob", "habr": "Хабр Карьера", "trudvsem": "Работа России"}
 PAGE_SIZE = 40
 
 
@@ -149,6 +150,7 @@ def create_app(cfg: dict) -> Flask:
     sj_cfg = get_superjob_config(cfg)
     sj = SuperJobClient(sj_cfg) if sj_cfg else None
     habr = HabrClient()
+    trudvsem = TrudvsemClient()
     career_base_path = Path(cfg["paths"]["career_base_md"])
     # словарь, а не голая переменная — чтобы правку через /settings/career-base
     # было видно сразу во всех роутах без перезапуска процесса (нужен mutable
@@ -403,7 +405,7 @@ def create_app(cfg: dict) -> Flask:
         error_count = 0
         for row in rows:
             try:
-                status = refresh_vacancy_status(hh, sj, storage, row["id"], row["source"], habr=habr)
+                status = refresh_vacancy_status(hh, sj, storage, row["id"], row["source"], habr=habr, trudvsem=trudvsem)
                 if status["archived"]:
                     archived_count += 1
                 if status["moved_to_archive"]:
@@ -542,6 +544,7 @@ def create_app(cfg: dict) -> Flask:
         source_hh_enabled = storage.get_setting("source_hh_enabled", "1") == "1"
         source_superjob_enabled = storage.get_setting("source_superjob_enabled", "1") == "1"
         source_habr_enabled = storage.get_setting("source_habr_enabled", "0") == "1"
+        source_trudvsem_enabled = storage.get_setting("source_trudvsem_enabled", "0") == "1"
         auto_reject_max_score = int(storage.get_setting("auto_reject_max_score", "40"))
         detailed_scoring = storage.detailed_scoring_enabled()
         search_area = storage.get_setting("search_area", "1")
@@ -570,6 +573,7 @@ def create_app(cfg: dict) -> Flask:
             source_hh_enabled=source_hh_enabled,
             source_superjob_enabled=source_superjob_enabled,
             source_habr_enabled=source_habr_enabled,
+            source_trudvsem_enabled=source_trudvsem_enabled,
             auto_reject_max_score=auto_reject_max_score,
             cities=CITIES,
             search_area=search_area,
@@ -804,7 +808,7 @@ def create_app(cfg: dict) -> Flask:
     def settings_sources():
         source = request.form.get("source")
         action = request.form.get("action")
-        if source not in ("hh", "superjob", "habr") or action not in ("enable", "disable"):
+        if source not in ("hh", "superjob", "habr", "trudvsem") or action not in ("enable", "disable"):
             abort(400)
         storage.set_setting(f"source_{source}_enabled", "1" if action == "enable" else "0")
         return redirect(url_for("settings_page"))
@@ -918,7 +922,7 @@ def create_app(cfg: dict) -> Flask:
             abort(404)
         unavailable_notice = None
         try:
-            full = get_full_vacancy(hh, sj, vacancy_id, row["source"], habr=habr)
+            full = get_full_vacancy(hh, sj, vacancy_id, row["source"], habr=habr, trudvsem=trudvsem)
             description_html = _render_description(full.get("description"))
         except _SOURCE_ERRORS as e:
             # вакансия могла быть удалена с сайта-источника целиком (не просто
@@ -964,7 +968,7 @@ def create_app(cfg: dict) -> Flask:
         if row is None:
             abort(404)
         try:
-            full = get_full_vacancy(hh, sj, vacancy_id, row["source"], habr=habr)
+            full = get_full_vacancy(hh, sj, vacancy_id, row["source"], habr=habr, trudvsem=trudvsem)
             text = vacancy_to_text(full, get_priority_metro_lines(storage))
         except _SOURCE_ERRORS as e:
             log.warning("Не удалось получить %s (%s): %s", vacancy_id, row["source"], e)
@@ -1038,7 +1042,7 @@ def create_app(cfg: dict) -> Flask:
         row = storage.get(vacancy_id)
         if row is None:
             abort(404)
-        refresh_vacancy_status(hh, sj, storage, vacancy_id, row["source"], habr=habr)
+        refresh_vacancy_status(hh, sj, storage, vacancy_id, row["source"], habr=habr, trudvsem=trudvsem)
         return redirect(url_for("vacancy_detail", vacancy_id=vacancy_id))
 
     @app.post("/vacancy/<vacancy_id>/reassess")
@@ -1053,7 +1057,7 @@ def create_app(cfg: dict) -> Flask:
         if row is None:
             abort(404)
         try:
-            full = get_full_vacancy(hh, sj, vacancy_id, row["source"], habr=habr)
+            full = get_full_vacancy(hh, sj, vacancy_id, row["source"], habr=habr, trudvsem=trudvsem)
         except _SOURCE_ERRORS as e:
             log.warning("Переоценка %s: не удалось получить полную карточку (%s), использую сохранённые данные.", vacancy_id, e)
             full = json.loads(row["raw_json"] or "{}")
@@ -1129,7 +1133,7 @@ def create_app(cfg: dict) -> Flask:
         source, native = parsed
         vacancy_id = native if source == "hh" else sj_prefixed_id(native)
         try:
-            full = get_full_vacancy(hh, sj, vacancy_id, source, habr=habr)
+            full = get_full_vacancy(hh, sj, vacancy_id, source, habr=habr, trudvsem=trudvsem)
         except _SOURCE_ERRORS as e:
             return render_template(
                 "score_url.html", page="tool", url=url,

@@ -19,6 +19,19 @@ superjob:
   # town (id города SuperJob) сюда не пишем — город теперь настраивается на
   # странице «Настройки» веб-интерфейса (задаёт id сразу и для HH, и для SuperJob).
 
+# zarplata:
+#   # ПОКА НЕ РЕАЛИЗОВАНО — src/zarplata_client.py ещё не написан (нужна живая
+#   # проверка реального ответа API перед normalize(), см. get_zarplata_config
+#   # в src/main.py). Раскомментируй эту секцию, когда клиент появится.
+#   client_id_env: "ZARPLATA_CLIENT_ID"
+#   client_secret_env: "ZARPLATA_CLIENT_SECRET"
+
+# rabota_by:
+#   # ПОКА НЕ РЕАЛИЗОВАНО — src/rabota_by_client.py ещё не написан, см. TODO у
+#   # get_rabota_by_config в src/main.py. Раскомментируй, когда клиент появится.
+#   client_id_env: "RABOTA_BY_CLIENT_ID"
+#   client_secret_env: "RABOTA_BY_CLIENT_SECRET"
+
 search:
   # Каждая строка — отдельный запрос text=, результаты объединяются и дедуплицируются по id.
   # Замени на свои роли/должности.

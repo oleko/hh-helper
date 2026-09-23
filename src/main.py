@@ -45,8 +45,9 @@ from .filters import (
     sj_experience_or_employment,
     sj_schedule_params,
 )
-from .geo import habr_city_for_area
+from .geo import habr_city_for_area, trudvsem_region_for_area
 from .habr_client import HabrClient
+from .trudvsem_client import TrudvsemClient
 from .hh_client import HHClient, HHConfig
 from .llm_provider import get_provider
 from .storage import Storage, now_iso
@@ -201,6 +202,44 @@ def get_superjob_config(cfg: dict) -> SuperJobConfig | None:
     return SuperJobConfig(secret_key=secret_key, town=s.get("town"))
 
 
+def get_zarplata_config(cfg: dict) -> dict | None:
+    """Каркас под будущий источник Зарплата.ру (OAuth client_credentials, как у hh.ru —
+    та же группа компаний, судя по структуре доков github.com/zarplata/api). Секция
+    `zarplata` в config.example.yaml закомментирована: `zarplata_client.py` с реальным
+    `normalize()` ещё не написан (не проверено вживую, ключей пока нет) — резолвер
+    подготовлен заранее, но нигде не вызывается. TODO: реализовать клиент, когда
+    появятся ZARPLATA_CLIENT_ID/ZARPLATA_CLIENT_SECRET, и свериться с живым ответом API."""
+    z = cfg.get("zarplata")
+    if not z:
+        return None
+    client_id = os.environ.get(z["client_id_env"])
+    client_secret = os.environ.get(z["client_secret_env"])
+    if not client_id or not client_secret:
+        raise SystemExit(
+            f"Не заданы {z['client_id_env']}/{z['client_secret_env']} в .env — "
+            "нужны для доступа к API Зарплата.ру (см. .env.example, зарегистрировать "
+            "приложение: см. документацию на api.zarplata.ru/openapi/redoc)."
+        )
+    return {"client_id": client_id, "client_secret": client_secret}
+
+
+def get_rabota_by_config(cfg: dict) -> dict | None:
+    """Каркас под будущий источник rabota.by (OAuth) — см. докстринг get_zarplata_config,
+    та же логика и то же TODO: `rabota_by_client.py` пока не написан."""
+    r = cfg.get("rabota_by")
+    if not r:
+        return None
+    client_id = os.environ.get(r["client_id_env"])
+    client_secret = os.environ.get(r["client_secret_env"])
+    if not client_id or not client_secret:
+        raise SystemExit(
+            f"Не заданы {r['client_id_env']}/{r['client_secret_env']} в .env — "
+            "нужны для доступа к API rabota.by (см. .env.example, зарегистрировать "
+            "приложение: см. dev.rabota.by)."
+        )
+    return {"client_id": client_id, "client_secret": client_secret}
+
+
 def cmd_fetch(cfg: dict) -> None:
     storage = Storage(cfg["paths"]["db"])
     if storage.get_setting("collection_paused") == "1":
@@ -227,12 +266,15 @@ def cmd_fetch(cfg: dict) -> None:
 
     hh_enabled = storage.get_setting("source_hh_enabled", "1") == "1"
     sj_enabled = storage.get_setting("source_superjob_enabled", "1") == "1" and bool(cfg.get("superjob"))
-    # Хабр по умолчанию выключен (IT-центричный источник) — включается тумблером в /settings
+    # Хабр и Работа России по умолчанию выключены (сомнительное качество для
+    # непрофильных ролей) — включаются тумблером в /settings
     habr_enabled = storage.get_setting("source_habr_enabled", "0") == "1"
+    trudvsem_enabled = storage.get_setting("source_trudvsem_enabled", "0") == "1"
     # прогресс-бар на главной странице (см. /api/pipeline-status) — грубо, по
     # числу запросов×источников, без учёта пагинации внутри одного запроса
     run_id = storage.start_pipeline_run(
-        "fetch", total=len(queries) * (int(hh_enabled) + int(sj_enabled) + int(habr_enabled))
+        "fetch",
+        total=len(queries) * (int(hh_enabled) + int(sj_enabled) + int(habr_enabled) + int(trudvsem_enabled)),
     )
     done = 0
     try:
@@ -334,6 +376,25 @@ def cmd_fetch(cfg: dict) -> None:
                 storage.update_pipeline_run(run_id, done=done)
         else:
             log.info("Источник Хабр Карьера выключен в настройках — пропускаю.")
+
+        if trudvsem_enabled:
+            trudvsem = TrudvsemClient()
+            tv_region = trudvsem_region_for_area(search_area)
+            for query in queries:
+                log.info("[Работа России] Поиск: %r", query)
+                items = trudvsem.search_vacancies(query, region_code=tv_region or None, max_pages=s.get("max_pages", 4))
+                new_count = 0
+                for v in items:
+                    if storage.upsert_vacancy(v, source="trudvsem"):
+                        new_count += 1
+                    storage.record_hit(v["id"], "trudvsem", query)
+                log.info("  всего найдено: %s, новых: %s", len(items), new_count)
+                total_new += new_count
+                total_found += len(items)
+                done += 1
+                storage.update_pipeline_run(run_id, done=done)
+        else:
+            log.info("Источник «Работа России» выключен в настройках — пропускаю.")
     except Exception as e:
         storage.finish_pipeline_run(run_id, "error", str(e))
         raise
@@ -347,6 +408,7 @@ def cmd_score(cfg: dict) -> None:
     sj_cfg = get_superjob_config(cfg)
     sj = SuperJobClient(sj_cfg) if sj_cfg else None
     habr = HabrClient()
+    trudvsem = TrudvsemClient()
     storage = Storage(cfg["paths"]["db"])
     career_base = load_career_base(cfg["paths"]["career_base_md"])
     provider = get_provider(cfg, "score", storage)
@@ -368,7 +430,7 @@ def cmd_score(cfg: dict) -> None:
         for i, row in enumerate(rows, 1):
             try:
                 # добираем полное описание — в поиске приходит только сниппет
-                full = get_full_vacancy(hh, sj, row["id"], row["source"], habr=habr)
+                full = get_full_vacancy(hh, sj, row["id"], row["source"], habr=habr, trudvsem=trudvsem)
             except Exception as e:  # noqa: BLE001
                 log.warning("Не удалось получить полную карточку %s: %s. Оцениваю по сниппету.", row["id"], e)
                 full = json.loads(row["raw_json"])
@@ -461,6 +523,7 @@ def cmd_tailor(cfg: dict, vacancy_id: str) -> None:
     sj_cfg = get_superjob_config(cfg)
     sj = SuperJobClient(sj_cfg) if sj_cfg else None
     habr = HabrClient()
+    trudvsem = TrudvsemClient()
     storage = Storage(cfg["paths"]["db"])
     career_base = load_career_base(cfg["paths"]["career_base_md"])
     provider = get_provider(cfg, "tailor", storage)
@@ -470,7 +533,7 @@ def cmd_tailor(cfg: dict, vacancy_id: str) -> None:
         raise SystemExit(f"Вакансия {vacancy_id} не найдена в базе. Сначала fetch/score.")
 
     priority_lines = get_priority_metro_lines(storage)
-    full = get_full_vacancy(hh, sj, vacancy_id, row["source"], habr=habr)
+    full = get_full_vacancy(hh, sj, vacancy_id, row["source"], habr=habr, trudvsem=trudvsem)
     text = vacancy_to_text(full, priority_lines)
     notes, resume_full, letter = tailor_for_vacancy(provider, career_base, text)
     storage.record_token_usage(provider.name, "tailor", provider.last_usage)
@@ -493,9 +556,9 @@ def cmd_tailor(cfg: dict, vacancy_id: str) -> None:
 
 def refresh_vacancy_status(
     hh: HHClient, sj: SuperJobClient | None, storage: Storage, vacancy_id: str, source: str = "hh",
-    habr: HabrClient | None = None,
+    habr: HabrClient | None = None, trudvsem: TrudvsemClient | None = None,
 ) -> dict:
-    """Дёргает источник (hh.ru/SuperJob/Хабр) за актуальным статусом вакансии и
+    """Дёргает источник (hh.ru/SuperJob/Хабр/Работа России) за актуальным статусом вакансии и
     сохраняет в БД. Общий код для ручной кнопки в веб-интерфейсе и для
     cmd_check_liked/cmd_check_actuality.
 
@@ -505,7 +568,7 @@ def refresh_vacancy_status(
     автоматически переводится в «Архив» (decision='not_fit') вместо того,
     чтобы просто повесить значок 🗄 и оставить её висеть на вкладке «Подходит»
     как будто с ней ещё можно что-то сделать."""
-    status = get_vacancy_status(hh, sj, vacancy_id, source, habr=habr)
+    status = get_vacancy_status(hh, sj, vacancy_id, source, habr=habr, trudvsem=trudvsem)
     storage.set_archived(vacancy_id, status["archived"])
     status["moved_to_archive"] = False
     if status["archived"]:
@@ -536,6 +599,7 @@ def cmd_check_actuality(cfg: dict, decision: str) -> None:
     sj_cfg = get_superjob_config(cfg)
     sj = SuperJobClient(sj_cfg) if sj_cfg else None
     habr = HabrClient()
+    trudvsem = TrudvsemClient()
     storage = Storage(cfg["paths"]["db"])
     rows = storage.list_scored(decision=decision)
     log.info("Проверяю актуальность %s вакансий из %s", len(rows), _ACTUALITY_LABEL[decision])
@@ -545,7 +609,7 @@ def cmd_check_actuality(cfg: dict, decision: str) -> None:
     try:
         for i, row in enumerate(rows, 1):
             try:
-                status = refresh_vacancy_status(hh, sj, storage, row["id"], row["source"], habr=habr)
+                status = refresh_vacancy_status(hh, sj, storage, row["id"], row["source"], habr=habr, trudvsem=trudvsem)
             except Exception as e:  # noqa: BLE001
                 log.warning("Не удалось проверить %s: %s", row["id"], e)
                 storage.update_pipeline_run(run_id, done=i)
@@ -607,6 +671,7 @@ def cmd_reassess_archive(cfg: dict, only_ids: set[str] | None = None, stage: str
     sj_cfg = get_superjob_config(cfg)
     sj = SuperJobClient(sj_cfg) if sj_cfg else None
     habr = HabrClient()
+    trudvsem = TrudvsemClient()
     storage = Storage(cfg["paths"]["db"])
     career_base = load_career_base(cfg["paths"]["career_base_md"])
     provider = get_provider(cfg, "score", storage)
@@ -641,7 +706,7 @@ def cmd_reassess_archive(cfg: dict, only_ids: set[str] | None = None, stage: str
                 log.info("Переоценка архива остановлена пользователем на %s/%s", i - 1, len(rows))
                 return
             try:
-                full = get_full_vacancy(hh, sj, row["id"], row["source"], habr=habr)
+                full = get_full_vacancy(hh, sj, row["id"], row["source"], habr=habr, trudvsem=trudvsem)
             except Exception as e:  # noqa: BLE001
                 log.warning("Не удалось получить полную карточку %s: %s. Оцениваю по сниппету.", row["id"], e)
                 full = json.loads(row["raw_json"])
@@ -759,6 +824,7 @@ def cmd_rescore_current(cfg: dict) -> None:
     sj_cfg = get_superjob_config(cfg)
     sj = SuperJobClient(sj_cfg) if sj_cfg else None
     habr = HabrClient()
+    trudvsem = TrudvsemClient()
     storage = Storage(cfg["paths"]["db"])
     career_base = load_career_base(cfg["paths"]["career_base_md"])
     provider = get_provider(cfg, "score", storage)
@@ -788,7 +854,7 @@ def cmd_rescore_current(cfg: dict) -> None:
                 log.info("Пересчёт остановлен пользователем на %s/%s", i - 1, len(rows))
                 return
             try:
-                full = get_full_vacancy(hh, sj, row["id"], row["source"], habr=habr)
+                full = get_full_vacancy(hh, sj, row["id"], row["source"], habr=habr, trudvsem=trudvsem)
             except Exception as e:  # noqa: BLE001
                 log.warning("Не удалось получить полную карточку %s: %s. Оцениваю по сниппету.", row["id"], e)
                 full = json.loads(row["raw_json"])
