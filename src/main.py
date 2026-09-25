@@ -20,6 +20,8 @@
                                              нет в активном списке (см. /settings)
   python -m src.main rescore-current      — забыть поправки и пересчитать «Разбор» + «Подходит»
                                              (кнопка «Сбросить и пересчитать» в /settings)
+  python -m src.main check-stale          — ночная проверка актуальности «Архива» порциями
+                                             (не проверенные / давно проверенные; см. cron)
   python -m src.main backup               — резервная копия БД в ./backups/, хранит последние 7
 
 Типичный сценарий (например, из cron раз в день):
@@ -595,15 +597,45 @@ def cmd_check_actuality(cfg: dict, decision: str) -> None:
     архива (сотни-тысячи) всё равно оборачиваем в pipeline_runs, чтобы
     веб-кнопка могла запускать это в фоне (см. settings_run_now в webapp.py)
     и показывать прогресс, а не держать HTTP-запрос открытым минутами."""
+    storage = Storage(cfg["paths"]["db"])
+    _run_actuality_check(
+        cfg, storage, storage.list_scored(decision=decision), _ACTUALITY_STAGE[decision], _ACTUALITY_LABEL[decision]
+    )
+
+
+STALE_CHECK_BATCH_DEFAULT = 1000
+STALE_RECHECK_DAYS_DEFAULT = 7
+
+
+def cmd_check_stale(cfg: dict) -> None:
+    """Ночная проверка актуальности «Архива» порциями. Кнопка «Проверить
+    актуальность» на «Архиве» проверяет всё сразу и только по клику — в итоге
+    большая часть архива никогда не проверялась, и статистика возраста/срока
+    жизни вакансий (см. market.py) была нерепрезентативной.
+
+    Берёт до `stale_check_batch` живых (не отмеченных снятыми) вакансий из
+    «Архива»: сначала ни разу не проверенные, потом самые давно проверенные,
+    не чаще раза в `stale_recheck_days` дней. Уже снятые не перепроверяем —
+    источники не восстанавливают объявления. «Работа России» пропускаем: у неё
+    нет эндпоинта проверки по id. Настройки (stale_check_batch,
+    stale_recheck_days) живут в settings, дефолты — константы выше."""
+    storage = Storage(cfg["paths"]["db"])
+    batch = int(storage.get_setting("stale_check_batch", str(STALE_CHECK_BATCH_DEFAULT)) or STALE_CHECK_BATCH_DEFAULT)
+    recheck_days = int(
+        storage.get_setting("stale_recheck_days", str(STALE_RECHECK_DAYS_DEFAULT)) or STALE_RECHECK_DAYS_DEFAULT
+    )
+    rows = storage.list_stale_for_check(limit=batch, recheck_days=recheck_days)
+    _run_actuality_check(cfg, storage, rows, "check_stale", "«Архива» (ночная порция)")
+
+
+def _run_actuality_check(cfg: dict, storage: Storage, rows: list, stage: str, label: str) -> None:
     hh = HHClient(get_hh_config(cfg))
     sj_cfg = get_superjob_config(cfg)
     sj = SuperJobClient(sj_cfg) if sj_cfg else None
     habr = HabrClient()
     trudvsem = TrudvsemClient()
-    storage = Storage(cfg["paths"]["db"])
-    rows = storage.list_scored(decision=decision)
-    log.info("Проверяю актуальность %s вакансий из %s", len(rows), _ACTUALITY_LABEL[decision])
-    run_id = storage.start_pipeline_run(_ACTUALITY_STAGE[decision], total=len(rows))
+    log.info("Проверяю актуальность %s вакансий из %s", len(rows), label)
+    run_id = storage.start_pipeline_run(stage, total=len(rows))
     archived_count = 0
     moved_count = 0
     try:
@@ -981,6 +1013,7 @@ def main() -> None:
     sub.add_parser("serve")
     sub.add_parser("check-liked")
     sub.add_parser("check-archive")
+    sub.add_parser("check-stale")
     sub.add_parser("reassess-archive")
     sub.add_parser("cleanup-stale-stop-words")
     sub.add_parser("rescore-current")
@@ -1009,6 +1042,8 @@ def main() -> None:
         cmd_check_liked(cfg)
     elif args.command == "check-archive":
         cmd_check_actuality(cfg, "not_fit")
+    elif args.command == "check-stale":
+        cmd_check_stale(cfg)
     elif args.command == "reassess-archive":
         cmd_reassess_archive(cfg)
     elif args.command == "cleanup-stale-stop-words":

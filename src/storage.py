@@ -8,7 +8,7 @@ import json
 import sqlite3
 from collections import Counter
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator
 
 from .quality import repost_key
@@ -238,6 +238,26 @@ class Storage:
                 },
             )
         return existing is None
+
+    def list_stale_for_check(self, limit: int, recheck_days: int) -> list[sqlite3.Row]:
+        """Кандидаты на ночную проверку актуальности «Архива» (см. cmd_check_stale):
+        живые вакансии decision='not_fit', ни разу не проверенные или проверенные
+        больше `recheck_days` дней назад; сначала непроверенные, затем самые
+        давно проверенные. «Работа России» исключена — проверить её по id нельзя."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=recheck_days)).isoformat()
+        with self._conn() as conn:
+            return conn.execute(
+                """
+                SELECT * FROM vacancies
+                WHERE decision = 'not_fit' AND score IS NOT NULL
+                  AND (archived = 0 OR archived IS NULL)
+                  AND COALESCE(source, 'hh') != 'trudvsem'
+                  AND (archive_checked_at IS NULL OR archive_checked_at < ?)
+                ORDER BY archive_checked_at IS NOT NULL, archive_checked_at ASC
+                LIMIT ?
+                """,
+                (cutoff, limit),
+            ).fetchall()
 
     def market_rows(self) -> list[sqlite3.Row]:
         """Колонки, нужные для индекса «Напряжённость рынка» (см. market.py), по

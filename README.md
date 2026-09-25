@@ -156,10 +156,16 @@ systemctl status hh-helper-web
 10 9 * * * cd /opt/hh-helper && .venv/bin/python -m src.main digest >> logs/cron.log 2>&1
 12 9 * * * cd /opt/hh-helper && .venv/bin/python -m src.main check-liked >> logs/cron.log 2>&1
 40 9 * * * cd /opt/hh-helper && .venv/bin/python -m src.main backup >> logs/cron.log 2>&1
+20 3 * * * cd /opt/hh-helper && .venv/bin/python -m src.main check-stale >> logs/cron.log 2>&1
 ```
 
 - `check-liked` — проверяет актуальность вакансий с решением 👍 «подходит» (не все
   подряд — чтобы не долбить API запросами по сотням вакансий каждый день).
+- `check-stale` — ночная проверка актуальности «Архива» порциями (до 1000 за прогон:
+  сначала ни разу не проверенные, потом самые давно проверенные, не чаще раза в 7 дней;
+  уже снятые не перепроверяются, «Работа России» пропускается — у неё нет такого
+  запроса). Размер порции и интервал — настройки `stale_check_batch`/`stale_recheck_days`
+  в таблице `settings`. Без неё статистика возраста вакансий на /stats нерепрезентативна.
 - `backup` — резервная копия `hh_helper.db` в `backups/` через штатный SQLite
   `.backup()` (безопасно даже при параллельной записи); сколько копий хранить —
   настраивается на странице «Настройки» веб-интерфейса (по умолчанию 7).

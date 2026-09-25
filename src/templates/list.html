@@ -218,7 +218,7 @@ pollReassessStatus();
      data-active="{{ '1' if latest.status == 'running' else '0' }}">
   {% if latest.status == 'running' %}
   <p style="margin:0 0 0.3rem;" id="pipeline-stage-text">
-    ⟳ Выполняется: <strong>{{ {'fetch': 'сбор вакансий', 'score': 'оценка', 'digest': 'дайджест', 'check_liked': 'проверка «Подходит»', 'check_archive': 'проверка архива', 'reassess': 'переоценка архива', 'cleanup_stop_words': 'чистка устаревших минус-слов', 'rescore': 'пересчёт оценок'}.get(latest.stage, latest.stage) }}</strong>
+    ⟳ Выполняется: <strong>{{ {'fetch': 'сбор вакансий', 'score': 'оценка', 'digest': 'дайджест', 'check_liked': 'проверка «Подходит»', 'check_archive': 'проверка архива', 'check_stale': 'ночная проверка архива', 'reassess': 'переоценка архива', 'cleanup_stop_words': 'чистка устаревших минус-слов', 'rescore': 'пересчёт оценок'}.get(latest.stage, latest.stage) }}</strong>
     {% if latest.total %}({{ latest.done }}/{{ latest.total }}){% endif %}
   </p>
   <div class="progress-bar"><div class="progress-fill" id="pipeline-progress-fill"
@@ -237,7 +237,7 @@ pollReassessStatus();
   if (!widget || widget.dataset.active !== "1") return;
   const stageLabels = {
     fetch: "сбор вакансий", score: "оценка", digest: "дайджест",
-    check_liked: "проверка «Подходит»", check_archive: "проверка архива", reassess: "переоценка архива",
+    check_liked: "проверка «Подходит»", check_archive: "проверка архива", check_stale: "ночная проверка архива", reassess: "переоценка архива",
     cleanup_stop_words: "чистка устаревших минус-слов", rescore: "пересчёт оценок",
   };
   function poll() {
