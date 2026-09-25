@@ -315,8 +315,8 @@ def cmd_fetch(cfg: dict) -> None:
 
         if sj_enabled:
             sj = SuperJobClient(get_superjob_config(cfg))
-            # SuperJob не поддерживает мультивыбор в этих категориях (см. src/filters.py) —
-            # берём первый применимый вариант на категорию; при конфликте на параметре
+            # SuperJob не поддерживает «или» в этих категориях (см. src/filters.py) —
+            # фильтр уходит только если в категории отмечен один пункт; при конфликте на параметре
             # type_of_work (его используют и employment, и часть schedule-вариантов —
             # "сменный график"/"вахта") employment побеждает как более общая категория.
             sj_extra_params: dict = sj_schedule_params(filter_schedule)

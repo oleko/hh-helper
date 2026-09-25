@@ -46,20 +46,27 @@ def hh_values(options: list[dict], selected_keys: list[str]) -> list[str]:
 
 
 def sj_experience_or_employment(options: list[dict], selected_keys: list[str]) -> int | None:
-    """SuperJob не поддерживает мультивыбор в этих категориях — берём первый
-    выбранный вариант, у которого вообще есть sj-соответствие."""
-    for o in options:
-        if o["key"] in selected_keys and o.get("sj") is not None:
-            return o["sj"]
+    """У SuperJob в этих категориях нет «или»: параметр принимает одно значение.
+    Поэтому фильтр отправляем только когда в категории отмечен ровно один пункт и у
+    него есть sj-соответствие. Если отмечено несколько («3–6 лет» и «более 6»), взять
+    один из них значит молча отрезать остальные — на hh это «или», а на SuperJob
+    получилась бы строгая выборка. Лучше не фильтровать: релевантность потом
+    оценивает модель."""
+    chosen = [o for o in options if o["key"] in selected_keys]
+    if len(chosen) == 1 and chosen[0].get("sj") is not None:
+        return chosen[0]["sj"]
     return None
 
 
 def sj_schedule_params(selected_keys: list[str]) -> dict[str, int]:
-    """У schedule на SuperJob разные варианты бьют в разные параметры — собираем
-    все применимые в один dict (например {"type_of_work": 12, "place_of_work": 2},
-    если выбраны и "сменный график", и "удалённая работа" одновременно)."""
-    result: dict[str, int] = {}
-    for o in SCHEDULE_OPTIONS:
-        if o["key"] in selected_keys and o.get("sj_param") and o.get("sj") is not None:
-            result[o["sj_param"]] = o["sj"]
-    return result
+    """Тот же принцип, что и у sj_experience_or_employment: график уходит на
+    SuperJob, только если отмечен ровно один вариант и у него есть соответствие.
+    Несколько отмеченных — это «или», которого у SuperJob нет; «полный день» и
+    «гибкий график» вообще не имеют параметра, то есть подходят и вакансии вне
+    строгих вариантов. Проверено вживую: расписание «полный день + удалёнка»
+    превращалось в place_of_work=2 (только удалённая работа) и обнуляло выдачу —
+    с 20 июля с SuperJob не приходило ни одной вакансии."""
+    chosen = [o for o in SCHEDULE_OPTIONS if o["key"] in selected_keys]
+    if len(chosen) == 1 and chosen[0].get("sj_param") and chosen[0].get("sj") is not None:
+        return {chosen[0]["sj_param"]: chosen[0]["sj"]}
+    return {}
