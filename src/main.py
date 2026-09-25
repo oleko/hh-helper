@@ -304,7 +304,7 @@ def cmd_fetch(cfg: dict) -> None:
                 for v in items:
                     if storage.upsert_vacancy(v, source="hh"):
                         new_count += 1
-                    storage.record_hit(v["id"], "hh", query)
+                    storage.record_hit(v["id"], "hh", query, alive=not v.get("archived"))
                 log.info("  всего найдено: %s, новых: %s", len(items), new_count)
                 total_new += new_count
                 total_found += len(items)
@@ -346,7 +346,7 @@ def cmd_fetch(cfg: dict) -> None:
                 for v in items:
                     if storage.upsert_vacancy(v, source="superjob"):
                         new_count += 1
-                    storage.record_hit(v["id"], "superjob", query)
+                    storage.record_hit(v["id"], "superjob", query, alive=not v.get("archived"))
                 log.info("  всего найдено: %s, новых: %s", len(items), new_count)
                 total_new += new_count
                 total_found += len(items)
@@ -370,7 +370,7 @@ def cmd_fetch(cfg: dict) -> None:
                 for v in items:
                     if storage.upsert_vacancy(v, source="habr"):
                         new_count += 1
-                    storage.record_hit(v["id"], "habr", query)
+                    storage.record_hit(v["id"], "habr", query, alive=not v.get("archived"))
                 log.info("  всего найдено: %s, новых: %s", len(items), new_count)
                 total_new += new_count
                 total_found += len(items)
@@ -389,7 +389,7 @@ def cmd_fetch(cfg: dict) -> None:
                 for v in items:
                     if storage.upsert_vacancy(v, source="trudvsem"):
                         new_count += 1
-                    storage.record_hit(v["id"], "trudvsem", query)
+                    storage.record_hit(v["id"], "trudvsem", query, alive=not v.get("archived"))
                 log.info("  всего найдено: %s, новых: %s", len(items), new_count)
                 total_new += new_count
                 total_found += len(items)

@@ -18,6 +18,7 @@ from datetime import datetime, timezone
 from .quality import is_agency
 
 STALE_WEEKS_LIMIT = 26  # в динамике по неделям показываем не больше полугода
+LIFETIME_MAX_GAP_DAYS = 8  # шире интервал «видели живой → увидели снятой» — срок жизни не считаем
 
 
 def _parse(ts: str | None) -> datetime | None:
@@ -112,14 +113,28 @@ def build_market_index(rows, now: datetime | None = None) -> dict:
         if age >= 0:
             live_ages.append(age)
 
-    # показатель закрытия — по снятым: сколько прожили до проверки, на которой
-    # увидели, что вакансия снята (верхняя оценка срока жизни)
+    # показатель закрытия — по снятым. Два варианта:
+    # 1) «оценка сверху» — от публикации до проверки, на которой увидели снятой;
+    #    считается по всем снятым, но реальное закрытие могло быть сильно раньше;
+    # 2) «точный срок жизни» — от публикации до середины интервала между «последний
+    #    раз видели живой» и «впервые увидели снятой», только если интервал не шире
+    #    LIFETIME_MAX_GAP_DAYS: тогда ошибка не больше половины интервала.
     lifetimes = []
+    exact = []
     for r in withdrawn:
         pub, checked = _parse(r["published_at"]), _parse(r["archive_checked_at"])
         if pub and checked and checked >= pub:
             lifetimes.append((checked - pub).total_seconds() / 86400)
+        alive, detected = _parse(r["last_alive_at"]), _parse(r["archived_at"])
+        if pub and alive and detected and alive <= detected and (detected - alive).days <= LIFETIME_MAX_GAP_DAYS:
+            end = alive + (detected - alive) / 2
+            if end >= pub:
+                exact.append((end - pub).total_seconds() / 86400)
     checked_total = sum(1 for r in rows if r["archive_checked_at"])
+    lifetime_shares = {
+        days: (sum(1 for x in exact if x <= days) / len(exact) if exact else None)
+        for days in (7, 14, 30)
+    }
 
     agencies = sum(1 for r in live if is_agency(r["employer"]))
 
@@ -141,6 +156,8 @@ def build_market_index(rows, now: datetime | None = None) -> dict:
         "top_employers": top_employers,
         "live_age": _mean_median(live_ages),
         "lifetime": _mean_median(lifetimes),
+        "lifetime_exact": _mean_median(exact),
+        "lifetime_shares": lifetime_shares,
         "agency": agencies,
         "direct": total - agencies,
         "agency_share": agencies / total if total else 0,

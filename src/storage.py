@@ -67,7 +67,13 @@ CREATE TABLE IF NOT EXISTS vacancies (
     ats_keywords        TEXT,
     -- разбор требований вакансии (JSON-список), только если при скоринге был
     -- включён тумблер «Подробная оценка» — иначе '[]'; см. scorer.DETAILED_ADDENDUM
-    requirements        TEXT
+    requirements        TEXT,
+    -- для «срока жизни» вакансии (см. market.py): последний момент, когда точно
+    -- видели её живой (нашёл поиск / проверка актуальности), и момент, когда
+    -- впервые увидели снятой. Реальную дату закрытия источники не отдают, так что
+    -- закрытие лежит где-то между этими двумя моментами.
+    last_alive_at       TEXT,
+    archived_at         TEXT
 );
 
 CREATE TABLE IF NOT EXISTS daily_comments (
@@ -157,6 +163,8 @@ _MIGRATION_COLUMNS = {
     "origin": "TEXT DEFAULT 'search'",
     "ats_keywords": "TEXT",
     "requirements": "TEXT",
+    "last_alive_at": "TEXT",
+    "archived_at": "TEXT",
 }
 
 
@@ -190,6 +198,19 @@ class Storage:
             for col, coltype in _MIGRATION_COLUMNS.items():
                 if col not in existing:
                     conn.execute(f"ALTER TABLE vacancies ADD COLUMN {col} {coltype}")
+            if "last_alive_at" not in existing:
+                # разовая инициализация при появлении колонок. Для не снятых вакансий
+                # «последний раз видели живой» — момент последней проверки актуальности,
+                # а если её не было — момент, когда их нашёл поиск. Для уже снятых
+                # last_alive_at остаётся пустым НАМЕРЕННО: когда именно они были ещё живы,
+                # неизвестно, а подставлять дату первого сбора нельзя — в выборку тогда
+                # попали бы только закрывшиеся вскоре после находки (перекос в короткие).
+                # archived_at для них — момент проверки, на которой увидели снятой.
+                conn.execute(
+                    "UPDATE vacancies SET last_alive_at = COALESCE(archive_checked_at, fetched_at) "
+                    "WHERE archived = 0 OR archived IS NULL"
+                )
+                conn.execute("UPDATE vacancies SET archived_at = archive_checked_at WHERE archived = 1")
 
     def upsert_vacancy(self, v: dict[str, Any], source: str = "hh", origin: str = "search") -> bool:
         """Возвращает True, если это новая вакансия (не было в базе).
@@ -213,10 +234,10 @@ class Storage:
                 """
                 INSERT INTO vacancies (id, name, employer, area, salary_from, salary_to, currency,
                                         url, alternate_url, published_at, snippet, raw_json, fetched_at,
-                                        source, origin)
+                                        source, origin, last_alive_at)
                 VALUES (:id, :name, :employer, :area, :salary_from, :salary_to, :currency,
                         :url, :alternate_url, :published_at, :snippet, :raw_json, :fetched_at,
-                        :source, :origin)
+                        :source, :origin, :fetched_at)
                 ON CONFLICT(id) DO NOTHING
                 """,
                 {
@@ -265,7 +286,7 @@ class Storage:
         with self._conn() as conn:
             return conn.execute(
                 "SELECT employer, published_at, fetched_at, salary_from, salary_to, currency, "
-                "score, decision, archived, archive_checked_at FROM vacancies"
+                "score, decision, archived, archive_checked_at, last_alive_at, archived_at FROM vacancies"
             ).fetchall()
 
     def repost_counts(self) -> dict[tuple[str, str], int]:
@@ -277,15 +298,23 @@ class Storage:
         counts = Counter(repost_key(r["employer"], r["name"]) for r in rows)
         return {k: n for k, n in counts.items() if n > 1 and k[0] and k[1]}
 
-    def record_hit(self, vacancy_id: str, source: str, query: str) -> None:
+    def record_hit(self, vacancy_id: str, source: str, query: str, alive: bool = True) -> None:
         """Запоминает, что `query` на `source` нашла эту вакансию (в том числе
-        уже известную) — см. vacancy_hits в SCHEMA."""
+        уже известную) — см. vacancy_hits в SCHEMA. Раз поиск её отдал, она сегодня
+        жива: обновляем last_alive_at (для «срока жизни», см. market.py), если только
+        источник сам не пометил найденное как архивное (`alive=False`)."""
+        now = now_iso()
         with self._conn() as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO vacancy_hits (vacancy_id, source, query, first_seen_at) "
                 "VALUES (?, ?, ?, ?)",
-                (vacancy_id, source, query, now_iso()),
+                (vacancy_id, source, query, now),
             )
+            if alive:
+                conn.execute(
+                    "UPDATE vacancies SET last_alive_at = ? WHERE id = ? AND (archived = 0 OR archived IS NULL)",
+                    (now, vacancy_id),
+                )
 
     _STATS_COLUMNS = """
         COUNT(*) AS total,
@@ -743,11 +772,23 @@ class Storage:
             conn.execute("UPDATE vacancies SET liked=? WHERE id=?", (int(liked), vacancy_id))
 
     def set_archived(self, vacancy_id: str, archived: bool) -> None:
+        """Результат проверки актуальности. Живая — обновляем last_alive_at (и
+        сбрасываем archived_at, если вакансия «воскресла»); снятая — при первом
+        обнаружении фиксируем archived_at, повторные проверки его не двигают."""
+        now = now_iso()
         with self._conn() as conn:
-            conn.execute(
-                "UPDATE vacancies SET archived=?, archive_checked_at=? WHERE id=?",
-                (int(archived), now_iso(), vacancy_id),
-            )
+            if archived:
+                conn.execute(
+                    "UPDATE vacancies SET archived_at = CASE WHEN archived = 1 AND archived_at IS NOT NULL "
+                    "THEN archived_at ELSE ? END, archived = 1, archive_checked_at = ? WHERE id = ?",
+                    (now, now, vacancy_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE vacancies SET archived = 0, archived_at = NULL, archive_checked_at = ?, "
+                    "last_alive_at = ? WHERE id = ?",
+                    (now, now, vacancy_id),
+                )
 
     def set_decision(self, vacancy_id: str, decision: str | None, reason: str | None = None) -> None:
         """decision: 'fit' | 'not_fit' | None (сброс решения). reason — необязательное
