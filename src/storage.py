@@ -239,6 +239,15 @@ class Storage:
             )
         return existing is None
 
+    def market_rows(self) -> list[sqlite3.Row]:
+        """Колонки, нужные для индекса «Напряжённость рынка» (см. market.py), по
+        всей базе одним запросом."""
+        with self._conn() as conn:
+            return conn.execute(
+                "SELECT employer, published_at, fetched_at, salary_from, salary_to, currency, "
+                "score, decision, archived, archive_checked_at FROM vacancies"
+            ).fetchall()
+
     def repost_counts(self) -> dict[tuple[str, str], int]:
         """{(работодатель, название) в нижнем регистре: сколько раз встречается в
         базе} — только пары, повторяющиеся больше одного раза. Для сигнала

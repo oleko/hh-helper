@@ -26,11 +26,14 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import html as _html
+
 import bleach
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, session, url_for
 
 log = logging.getLogger("webapp")
 
+from .description_format import structure_flat_text
 from .docx_export import build_resume_docx, extract_candidate_name
 from .filters import EMPLOYMENT_OPTIONS, EXPERIENCE_OPTIONS, SCHEDULE_OPTIONS
 from .geo import CITIES, flatten_hh_areas, flatten_superjob_towns
@@ -55,6 +58,7 @@ from .main import (
     refresh_vacancy_status,
     stale_minus_word_stats,
 )
+from .market import build_market_index
 from .quality import quality_signals, repost_key
 from .scorer import build_corrections_note, find_block_reason, get_metro, score_vacancy, vacancy_to_text
 from .resume_fetch import ResumeFetchError, fetch_resume_text, parse_resume_url
@@ -84,6 +88,17 @@ def _format_rur(value: float) -> str:
 _RECOMMEND_LABELS = {"respond": "Подходит", "consider": "Подумай", "skip": "Пропусти"}
 _SOURCE_LABELS = {"hh": "hh.ru", "superjob": "SuperJob", "habr": "Хабр Карьера", "trudvsem": "Работа России"}
 PAGE_SIZE = 40
+
+
+def _trudvsem_description(row) -> str:
+    raw = json.loads(row["raw_json"] or "{}")
+    desc = raw.get("description")
+    if desc:
+        text = _html.unescape(bleach.clean(desc.replace("</p>", " </p>"), tags=[], strip=True))
+    else:
+        snippet = raw.get("snippet") or {}
+        text = " ".join(filter(None, [snippet.get("responsibility"), snippet.get("requirement")]))
+    return structure_flat_text(text)
 
 
 def _render_description(raw_html: str | None) -> str:
@@ -312,6 +327,8 @@ def create_app(cfg: dict) -> Flask:
 
         return render_template(
             "stats.html",
+            market=build_market_index(storage.market_rows()),
+            fmt_rur=_format_rur,
             source_yield=source_yield,
             query_yield=query_yield,
             days=days,
@@ -921,28 +938,33 @@ def create_app(cfg: dict) -> Flask:
         if row is None:
             abort(404)
         unavailable_notice = None
-        try:
-            full = get_full_vacancy(hh, sj, vacancy_id, row["source"], habr=habr, trudvsem=trudvsem)
-            description_html = _render_description(full.get("description"))
-        except _SOURCE_ERRORS as e:
-            # вакансия могла быть удалена с сайта-источника целиком (не просто
-            # в архиве) — тогда карточку по API уже не получить никогда.
-            # Показываем то, что уже сохранено, вместо падения с 500.
-            log.warning("Не удалось получить %s (%s): %s", vacancy_id, row["source"], e)
-            saved_text_path = out_dir / vacancy_id / "vacancy.txt"
-            if saved_text_path.exists():
-                saved_text = saved_text_path.read_text(encoding="utf-8")
-                description_html = f"<pre style='white-space:pre-wrap'>{bleach.clean(saved_text)}</pre>"
-            else:
-                raw = json.loads(row["raw_json"] or "{}")
-                snippet = raw.get("snippet") or {}
-                snippet_text = " ".join(
-                    filter(None, [snippet.get("requirement"), snippet.get("responsibility")])
-                )
-                description_html = (
-                    f"<p>{bleach.clean(snippet_text)}</p>" if snippet_text else "<p><em>Нет сохранённого текста.</em></p>"
-                )
-            unavailable_notice = "Не удалось получить полное описание с источника — вакансия, вероятно, удалена или в архиве. Показан сохранённый вариант."
+        if row["source"] == "trudvsem":
+            # у «Работы России» нет карточки по id — полный текст уже лежит в raw_json
+            # из выдачи, это штатный путь, а не «вакансия удалена», поэтому без предупреждения
+            description_html = _trudvsem_description(row)
+        else:
+            try:
+                full = get_full_vacancy(hh, sj, vacancy_id, row["source"], habr=habr, trudvsem=trudvsem)
+                description_html = _render_description(full.get("description"))
+            except _SOURCE_ERRORS as e:
+                # вакансия могла быть удалена с сайта-источника целиком (не просто
+                # в архиве) — тогда карточку по API уже не получить никогда.
+                # Показываем то, что уже сохранено, вместо падения с 500.
+                log.warning("Не удалось получить %s (%s): %s", vacancy_id, row["source"], e)
+                saved_text_path = out_dir / vacancy_id / "vacancy.txt"
+                if saved_text_path.exists():
+                    saved_text = saved_text_path.read_text(encoding="utf-8")
+                    description_html = f"<pre style='white-space:pre-wrap'>{bleach.clean(saved_text)}</pre>"
+                else:
+                    raw = json.loads(row["raw_json"] or "{}")
+                    snippet = raw.get("snippet") or {}
+                    snippet_text = " ".join(
+                        filter(None, [snippet.get("requirement"), snippet.get("responsibility")])
+                    )
+                    description_html = (
+                        structure_flat_text(snippet_text) if snippet_text else "<p><em>Нет сохранённого текста.</em></p>"
+                    )
+                unavailable_notice = "Не удалось получить полное описание с источника — вакансия, вероятно, удалена или в архиве. Показан сохранённый вариант."
         notes_path = out_dir / vacancy_id / "resume_notes.md"
         resume_full_path = out_dir / vacancy_id / "resume_full.md"
         letter_path = out_dir / vacancy_id / "cover_letter.txt"
@@ -968,7 +990,10 @@ def create_app(cfg: dict) -> Flask:
         if row is None:
             abort(404)
         try:
-            full = get_full_vacancy(hh, sj, vacancy_id, row["source"], habr=habr, trudvsem=trudvsem)
+            if row["source"] == "trudvsem":
+                full = json.loads(row["raw_json"] or "{}")
+            else:
+                full = get_full_vacancy(hh, sj, vacancy_id, row["source"], habr=habr, trudvsem=trudvsem)
             text = vacancy_to_text(full, get_priority_metro_lines(storage))
         except _SOURCE_ERRORS as e:
             log.warning("Не удалось получить %s (%s): %s", vacancy_id, row["source"], e)

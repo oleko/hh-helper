@@ -19,6 +19,12 @@ _AGENCY_RE = re.compile(
 )
 
 
+def is_agency(employer: str | None) -> bool:
+    """Эвристика по названию работодателя — источники не отдают флаг агентства
+    (у trudvsem он есть, но только в сыром ответе, и только там)."""
+    return bool(_AGENCY_RE.search(employer or ""))
+
+
 def repost_key(employer: str | None, name: str | None) -> tuple[str, str]:
     return ((employer or "").strip().lower(), (name or "").strip().lower())
 
@@ -47,7 +53,7 @@ def quality_signals(row, repost_count: int = 0) -> list[str]:
     if lo and hi and lo > 0 and (hi - lo) > WIDE_SALARY_RATIO * lo:
         signals.append("очень широкая вилка")
 
-    if _AGENCY_RE.search(row["employer"] or ""):
+    if is_agency(row["employer"]):
         signals.append("кадровое агентство")
 
     return signals
