@@ -113,7 +113,7 @@ def normalize(raw: dict) -> dict:
         # модель при скоринге (см. scorer.py: ats_keywords), а не это поле.
         "key_skills": [],
         "description": description or None,
-        "archived": bool(raw.get("is_closed")),
+        "archived": bool(raw.get("is_closed") or raw.get("is_archive")),
     }
 
 
@@ -165,7 +165,12 @@ class SuperJobClient:
             raise SuperJobApiError(
                 f"SuperJob API {resp.status_code} на /vacancies/{vacancy_native_id}/: {resp.text[:300]}"
             )
-        return {"found": True, "archived": bool(resp.json().get("is_closed"))}
+        data = resp.json()
+        # is_archive — вакансия перемещена в архив (сайт пишет «Вакансия перемещена в
+        # архив»), при этом карточка отдаётся как обычно, с кодом 200 и is_closed=false;
+        # is_closed — закрыта. Раньше смотрели только is_closed и такие вакансии
+        # считались живыми.
+        return {"found": True, "archived": bool(data.get("is_closed") or data.get("is_archive"))}
 
     def get_towns(self) -> list[dict]:
         """Полный справочник городов SuperJob (id, title) — для страницы поиска
