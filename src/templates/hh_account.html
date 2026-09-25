@@ -38,6 +38,18 @@
   </div>
 </div>
 
+{% if forbidden %}
+<div class="chart-wrap" style="margin-bottom:1rem; border-color:var(--warning);">
+  <p style="margin:0 0 0.4rem;"><strong>hh.ru не допускает это приложение к резюме и откликам.</strong>
+     Вход прошёл, но методы соискателя (список резюме, отклики, поднятие и правка резюме) hh.ru
+     закрывает от приложений по умолчанию — на любой такой запрос он отвечает
+     <code>403 forbidden</code>, даже с твоим токеном. Открыт только «Кто я» — имя и счётчики выше.</p>
+  <p class="muted" style="margin:0;">Эти права выдаются отдельным одобрением: нужно написать на
+     <a href="mailto:api@hh.ru">api@hh.ru</a>, объяснить, что приложение личное и работает только с твоим
+     аккаунтом. Пока одобрения нет, кнопки ниже не работают; оценку резюме по публичной ссылке это не затрагивает.</p>
+</div>
+{% endif %}
+
 <h3>Мои резюме</h3>
 {% if resumes %}
 <div class="chart-wrap flush">
@@ -67,6 +79,9 @@
   </tbody>
 </table>
 </div>
+{% elif forbidden %}
+<p class="muted">Список недоступен без одобрения hh.ru{% if me and me.counters and me.counters.resumes_count is not none %}
+  (по счётчику у тебя резюме: {{ me.counters.resumes_count }}){% endif %}.</p>
 {% else %}
 <p class="muted">Резюме не найдены (или hh.ru не отдал список — см. предупреждения выше).</p>
 {% endif %}
@@ -100,6 +115,8 @@
 </table>
 </div>
 <p class="muted">Последние 40 по дате обновления. Ссылка ведёт на нашу карточку, если вакансия есть в базе, иначе на hh.ru.</p>
+{% elif forbidden %}
+<p class="muted">Отклики недоступны без одобрения hh.ru (см. выше).</p>
 {% else %}
 <p class="muted">Откликов не найдено (или hh.ru не отдал список — см. предупреждения выше).</p>
 {% endif %}

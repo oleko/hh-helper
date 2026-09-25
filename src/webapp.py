@@ -59,7 +59,7 @@ from .main import (
     refresh_vacancy_status,
     stale_minus_word_stats,
 )
-from .hh_user import HHUserClient, HHUserError, NotConnected, resume_to_text, summarize_negotiations
+from .hh_user import AccessForbidden, HHUserClient, HHUserError, NotConnected, resume_to_text, summarize_negotiations
 from .market import build_market_index
 from .quality import quality_signals, repost_key
 from .scorer import build_corrections_note, find_block_reason, get_metro, score_vacancy, vacancy_to_text
@@ -1381,9 +1381,11 @@ def create_app(cfg: dict) -> Flask:
             except NotConnected as e:
                 ctx["connected"] = False
                 ctx["errors"].append(str(e))
+            except AccessForbidden:
+                ctx["forbidden"] = True
             except HHUserError as e:
                 ctx["errors"].append(str(e))
-        if ctx["connected"]:
+        if ctx["connected"] and not ctx.get("forbidden"):
             try:
                 items = hh_user.negotiations()
                 ctx["funnel"] = summarize_negotiations(items)
@@ -1399,6 +1401,8 @@ def create_app(cfg: dict) -> Flask:
                         "url": vac.get("alternate_url"),
                     })
                 ctx["negotiations"] = rows
+            except AccessForbidden:
+                ctx["forbidden"] = True
             except HHUserError as e:
                 ctx["errors"].append(f"Отклики: {e}")
         return render_template("hh_account.html", **ctx)

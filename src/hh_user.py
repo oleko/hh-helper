@@ -31,6 +31,13 @@ class HHUserError(RuntimeError):
     pass
 
 
+class AccessForbidden(HHUserError):
+    """hh.ru ответил 403 forbidden уже с валидным токеном пользователя: методам
+    соискателя (резюме, отклики, публикация) приложение не допущено — эти права
+    hh.ru выдаёт только по отдельному одобрению, обычная регистрация приложения их
+    не даёт. Проверено вживую: открыт только /me."""
+
+
 class NotConnected(HHUserError):
     """Пользователь ещё не входил через hh.ru или токен больше не обновляется."""
 
@@ -125,6 +132,8 @@ class HHUserClient:
 
     def get_json(self, path: str, params: dict | None = None) -> dict:
         resp = self.request("GET", path, params=params)
+        if resp.status_code == 403 and '"forbidden"' in resp.text:
+            raise AccessForbidden(f"hh.ru 403 forbidden на {path}")
         if resp.status_code >= 400:
             raise HHUserError(f"hh.ru {resp.status_code} на {path}: {resp.text[:300]}")
         return resp.json()
