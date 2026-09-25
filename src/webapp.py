@@ -16,7 +16,6 @@ README про отсутствие TLS.
 """
 from __future__ import annotations
 
-import hmac
 import json
 import logging
 import os
@@ -59,7 +58,6 @@ from .main import (
     refresh_vacancy_status,
     stale_minus_word_stats,
 )
-from .hh_user import AccessForbidden, HHUserClient, HHUserError, NotConnected, resume_to_text, summarize_negotiations
 from .market import build_market_index
 from .quality import quality_signals, repost_key
 from .scorer import build_corrections_note, find_block_reason, get_metro, score_vacancy, vacancy_to_text
@@ -1328,116 +1326,5 @@ def create_app(cfg: dict) -> Flask:
             "score_resume.html", page="tool_resume", url=url, result=result,
             attempt_number=len(prior_attempts), progress=progress, history=_resume_history_view(),
         )
-
-    # ---- вход через hh.ru и данные пользователя (резюме, отклики) ----
-
-    hh_user = HHUserClient(get_hh_config(cfg), storage)
-
-    def _hh_redirect_uri() -> str:
-        # адрес возврата должен один в один совпадать с тем, что записан в приложении на
-        # dev.hh.ru; за nginx Flask видит http, поэтому схему берём из behind_tls
-        scheme = "https" if w.get("behind_tls") else request.scheme
-        return f"{scheme}://{request.host}{url_for('hh_oauth_callback')}"
-
-    @app.get("/auth/hh/login")
-    def hh_oauth_login():
-        state = secrets.token_urlsafe(24)
-        session["hh_oauth_state"] = state
-        return redirect(hh_user.authorize_url(_hh_redirect_uri(), state))
-
-    @app.get("/auth/hh/callback")
-    def hh_oauth_callback():
-        expected = session.pop("hh_oauth_state", None)
-        got = request.args.get("state", "")
-        if request.args.get("error"):
-            return redirect(url_for("hh_page", err=f"hh.ru вернул ошибку: {request.args.get('error')}"))
-        if not expected or not hmac.compare_digest(expected, got):
-            return redirect(url_for("hh_page", err="Не сошёлся параметр state — начни вход заново."))
-        code = request.args.get("code")
-        if not code:
-            return redirect(url_for("hh_page", err="hh.ru не прислал код авторизации."))
-        try:
-            hh_user.exchange_code(code, _hh_redirect_uri())
-        except HHUserError as e:
-            return redirect(url_for("hh_page", err=str(e)))
-        return redirect(url_for("hh_page", msg="Вход через hh.ru выполнен."))
-
-    @app.post("/auth/hh/disconnect")
-    def hh_oauth_disconnect():
-        hh_user.disconnect()
-        return redirect(url_for("hh_page", msg="Отключено: токен hh.ru удалён из базы."))
-
-    @app.get("/hh")
-    def hh_page():
-        ctx: dict = {
-            "page": "hh", "connected": hh_user.connected(), "redirect_uri": _hh_redirect_uri(),
-            "msg": request.args.get("msg"), "errors": [request.args["err"]] if request.args.get("err") else [],
-            "me": None, "resumes": [], "funnel": None, "negotiations": [],
-        }
-        if ctx["connected"]:
-            try:
-                ctx["me"] = hh_user.me()
-                ctx["resumes"] = hh_user.my_resumes()
-            except NotConnected as e:
-                ctx["connected"] = False
-                ctx["errors"].append(str(e))
-            except AccessForbidden:
-                ctx["forbidden"] = True
-            except HHUserError as e:
-                ctx["errors"].append(str(e))
-        if ctx["connected"] and not ctx.get("forbidden"):
-            try:
-                items = hh_user.negotiations()
-                ctx["funnel"] = summarize_negotiations(items)
-                rows = []
-                for it in sorted(items, key=lambda x: x.get("updated_at") or "", reverse=True)[:40]:
-                    vac = it.get("vacancy") or {}
-                    vid = str(vac.get("id") or "")
-                    rows.append({
-                        "name": vac.get("name"), "employer": (vac.get("employer") or {}).get("name"),
-                        "state": (it.get("state") or {}).get("name") or (it.get("state") or {}).get("id"),
-                        "viewed": bool(it.get("viewed_by_opponent")), "updated": (it.get("updated_at") or "")[:10],
-                        "known": bool(vid and storage.get(vid)), "id": vid,
-                        "url": vac.get("alternate_url"),
-                    })
-                ctx["negotiations"] = rows
-            except AccessForbidden:
-                ctx["forbidden"] = True
-            except HHUserError as e:
-                ctx["errors"].append(f"Отклики: {e}")
-        return render_template("hh_account.html", **ctx)
-
-    @app.post("/hh/resume/<resume_id>/score")
-    def hh_resume_score(resume_id: str):
-        """Оценка своего резюме по данным API (без публичной ссылки, работает и для
-        скрытых резюме) — тот же скоринг и та же история, что и на «Оценке резюме»."""
-        try:
-            data = hh_user.resume(resume_id)
-        except HHUserError as e:
-            return redirect(url_for("hh_page", err=str(e)))
-        url = data.get("alternate_url") or f"https://hh.ru/resume/{resume_id}"
-        try:
-            provider = get_provider(cfg, "tailor", storage)
-            result = score_resume(provider, resume_to_text(data), career_state["text"])
-            storage.record_token_usage(provider.name, "tailor", provider.last_usage)
-        except Exception as e:  # noqa: BLE001 — единичный вызов модели
-            return redirect(url_for("hh_page", err=f"Не удалось оценить резюме: {e}"))
-        storage.save_resume_score(resume_id, url, result)
-        attempts = storage.resume_score_history(resume_id)
-        progress = None
-        if len(attempts) > 1 and attempts[0]["overall_score"] is not None and attempts[1]["overall_score"] is not None:
-            progress = attempts[0]["overall_score"] - attempts[1]["overall_score"]
-        return render_template(
-            "score_resume.html", page="tool_resume", url=url, result=result,
-            attempt_number=len(attempts), progress=progress, history=_resume_history_view(),
-        )
-
-    @app.post("/hh/resume/<resume_id>/publish")
-    def hh_resume_publish(resume_id: str):
-        try:
-            ok, message = hh_user.publish_resume(resume_id)
-        except HHUserError as e:
-            ok, message = False, str(e)
-        return redirect(url_for("hh_page", **({"msg": message} if ok else {"err": message})))
 
     return app
