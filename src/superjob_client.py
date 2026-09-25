@@ -154,10 +154,18 @@ class SuperJobClient:
 
     def get_vacancy_status(self, vacancy_native_id: str) -> dict:
         """Проверка актуальности — тот же формат, что и HHClient.get_vacancy_status."""
-        data, status = self._get(f"/vacancies/{vacancy_native_id}/")
-        if status == 404:
+        resp = self._session.get(f"{BASE_URL}/vacancies/{vacancy_native_id}/", timeout=20)
+        if resp.status_code == 404:
             return {"found": False, "archived": True}
-        return {"found": True, "archived": bool(data.get("is_closed"))}
+        # закрытая вакансия отдаётся не полем is_closed, а ошибкой 403 vacancy_closed —
+        # для проверки актуальности это ответ «снята», а не сбой
+        if resp.status_code == 403 and "vacancy_closed" in resp.text:
+            return {"found": True, "archived": True}
+        if resp.status_code >= 400:
+            raise SuperJobApiError(
+                f"SuperJob API {resp.status_code} на /vacancies/{vacancy_native_id}/: {resp.text[:300]}"
+            )
+        return {"found": True, "archived": bool(resp.json().get("is_closed"))}
 
     def get_towns(self) -> list[dict]:
         """Полный справочник городов SuperJob (id, title) — для страницы поиска

@@ -5,8 +5,10 @@
 {% if not market.total %}
 <p>Пока нет данных — ещё не было ни одного <code>fetch</code>.</p>
 {% else %}
-<p class="muted">Сводка по всей набранной базе ({{ market.total }} вакансий), без разбивки по
-  профессиям. Среднее тянут вверх редкие огромные значения, медиана показывает типичный случай.</p>
+<p class="muted">Сводка по <strong>живым</strong> вакансиям — {{ market.total }} из {{ market.all_total }} набранных
+  (остальные отмечены как снятые с публикации), без разбивки по профессиям. Показатель закрытия
+  считается наоборот, по снятым. Среднее тянут вверх редкие огромные значения, медиана показывает
+  типичный случай.</p>
 <div class="chart-wrap flush">
 <table>
   <thead><tr><th>Показатель</th><th>Среднее</th><th>Медиана</th><th>По скольким</th></tr></thead>
@@ -24,7 +26,7 @@
       {% else %}<td colspan="3">ещё нет оценённых</td>{% endif %}
     </tr>
     <tr>
-      <td>Вакансий на одного работодателя</td>
+      <td>Живых вакансий на одного работодателя</td>
       {% if market.per_employer %}
       <td>{{ market.per_employer.mean | round(2) }}</td><td>{{ market.per_employer.median | round(1) }}</td><td>{{ market.employers }} работодателей</td>
       {% else %}<td colspan="3">—</td>{% endif %}
@@ -36,14 +38,16 @@
       {% else %}<td colspan="3">—</td>{% endif %}
     </tr>
     <tr>
-      <td>Сколько прожила снятая вакансия (дней, по дате проверки)</td>
+      <td><strong>Закрытие:</strong> сколько прожила снятая вакансия (дней, по дате проверки)</td>
       {% if market.lifetime %}
-      <td>{{ market.lifetime.mean | round(1) }}</td><td>{{ market.lifetime.median | round(1) }}</td><td>{{ market.lifetime.n }}</td>
+      <td>{{ market.lifetime.mean | round(1) }}</td><td>{{ market.lifetime.median | round(1) }}</td><td>{{ market.lifetime.n }} снятых</td>
       {% else %}<td colspan="3">—</td>{% endif %}
     </tr>
   </tbody>
 </table>
 </div>
+<p style="margin:0.5rem 0 0;"><strong>Закрытие:</strong> снято с публикации {{ market.withdrawn }} вакансий{% if market.withdrawn_share is not none %},
+  то есть {{ (market.withdrawn_share * 100) | round(1) }}% от {{ market.checked }} проверенных на актуальность{% endif %}.</p>
 <p class="muted">«Живая» — не отмеченная как снятая: в неё входят и вакансии, актуальность которых
   ещё не проверялась (архив проверяется автоматически по ночам порциями, так что оценка
   со временем становится точнее; «Работа России» не проверяется вовсе — у неё нет такого
@@ -52,10 +56,10 @@
 
 <div class="chart-wrap" style="margin-top:0.8rem;">
   <p style="margin:0 0 0.3rem;"><strong>Прозрачность зарплаты:</strong>
-    у {{ (market.salary_share * 100) | round(0) | int }}% вакансий указана зарплата
+    у {{ (market.salary_share * 100) | round(0) | int }}% живых вакансий указана зарплата
     (из них в рублях — {{ market.salary_n }}).</p>
   <p style="margin:0 0 0.3rem;"><strong>«Подходит»:</strong>
-    {{ market.fit }} из {{ market.scored }} оценённых
+    {{ market.fit }} из {{ market.scored }} оценённых живых
     {% if market.fit_share is not none %}({{ (market.fit_share * 100) | round(1) }}%){% endif %}.</p>
   <p style="margin:0;"><strong>Агентства и прямые работодатели:</strong>
     агентств {{ market.agency }} ({{ (market.agency_share * 100) | round(1) }}%),
@@ -86,15 +90,16 @@
   {% endfor %}
 </svg>
 </div>
-<p class="muted">Новые вакансии по неделе первого обнаружения (ISO-неделя, номер под столбцом) — рост
-  столбцов значит, что рынок «наливает» вакансий больше. Ниже — как менялась зарплата.</p>
+<p class="muted">Все найденные вакансии по неделе первого обнаружения (ISO-неделя, номер под столбцом) — рост
+  столбцов значит, что рынок «наливает» вакансий больше. Ниже — сколько из них ещё живо и как менялась
+  зарплата живых.</p>
 <div class="chart-wrap flush">
 <table>
-  <thead><tr><th>Неделя</th><th>Новых вакансий</th><th>Средняя зарплата, ₽</th><th>Медианная, ₽</th><th>С зарплатой в ₽</th></tr></thead>
+  <thead><tr><th>Неделя</th><th>Найдено</th><th>Из них живых</th><th>Средняя зарплата, ₽</th><th>Медианная, ₽</th><th>С зарплатой в ₽</th></tr></thead>
   <tbody>
     {% for w in market.weeks | reverse %}
     <tr>
-      <td>{{ w.week }}</td><td>{{ w.count }}</td>
+      <td>{{ w.week }}</td><td>{{ w.count }}</td><td>{{ w.live }}</td>
       <td>{{ fmt_rur(w.mean) if w.mean is not none else "—" }}</td>
       <td>{{ fmt_rur(w.median) if w.median is not none else "—" }}</td>
       <td>{{ w.salary_n }}</td>

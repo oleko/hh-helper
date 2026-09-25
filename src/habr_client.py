@@ -205,7 +205,8 @@ class HabrClient:
         """Проверка актуальности — тот же формат, что и у HHClient. У Хабра нет
         флага архива в ld+json; закрытые/снятые вакансии отдают 404."""
         resp = self._session.get(f"{BASE_URL}/vacancies/{vacancy_native_id}", timeout=20)
-        if resp.status_code == 404:
+        # 410 Gone — Хабр так отвечает на снятые вакансии, как и 404
+        if resp.status_code in (404, 410):
             return {"found": False, "archived": True}
         if resp.status_code >= 400:
             raise HabrApiError(f"Хабр Карьера {resp.status_code} на /vacancies/{vacancy_native_id}")

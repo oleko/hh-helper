@@ -1,7 +1,8 @@
 """
-«Напряжённость рынка» — сводные показатели по ВСЕЙ набранной базе (не по одной
+«Напряжённость рынка» — сводные показатели по набранной базе (не по одной
 профессии): зарплаты, динамика числа вакансий, прозрачность, доля «Подходит»,
 концентрация по работодателям, возраст вакансий, агентства против прямых.
+Считаются по живым вакансиям; показатель закрытия — по снятым.
 
 Чистая функция над строками из Storage.market_rows(): ничего не пишет и не ходит
 в сеть, поэтому считается на лету при каждом заходе на /stats. Везде, где это
@@ -47,20 +48,29 @@ def _salary_mid(row) -> float | None:
 
 
 def build_market_index(rows, now: datetime | None = None) -> dict:
+    """Основные показатели считаются по ЖИВЫМ вакансиям (не отмеченным снятыми) —
+    снятые уже не отражают текущий рынок. Показатель закрытия (срок жизни, доля
+    снятых) — наоборот, только по снятым. Динамика по неделям считает найденные
+    вакансии целиком (это приток: живых в старых неделях всегда меньше, потому
+    что часть уже закрылась) и рядом — сколько из них живо."""
     now = now or datetime.now(timezone.utc)
-    total = len(rows)
-    if not total:
+    all_total = len(rows)
+    if not all_total:
         return {"total": 0}
+    live = [r for r in rows if not r["archived"]]
+    withdrawn = [r for r in rows if r["archived"]]
+    total = len(live)
 
-    salaries = [v for v in (_salary_mid(r) for r in rows) if v is not None]
-    with_salary = sum(1 for r in rows if r["salary_from"] or r["salary_to"])
+    salaries = [v for v in (_salary_mid(r) for r in live) if v is not None]
+    with_salary = sum(1 for r in live if r["salary_from"] or r["salary_to"])
 
-    scores = [r["score"] for r in rows if r["score"] is not None]
-    fit = sum(1 for r in rows if r["decision"] == "fit")
+    scores = [r["score"] for r in live if r["score"] is not None]
+    fit = sum(1 for r in live if r["decision"] == "fit")
 
-    # зарплата и число новых вакансий по неделям первого обнаружения (ISO-неделя)
+    # число найденных вакансий и зарплата живых по неделям первого обнаружения
     week_salaries: dict[str, list[float]] = {}
     week_counts: Counter = Counter()
+    week_live: Counter = Counter()
     for r in rows:
         dt = _parse(r["fetched_at"])
         if dt is None:
@@ -68,6 +78,9 @@ def build_market_index(rows, now: datetime | None = None) -> dict:
         y, w, _ = dt.isocalendar()
         key = f"{y}-W{w:02d}"
         week_counts[key] += 1
+        if r["archived"]:
+            continue
+        week_live[key] += 1
         v = _salary_mid(r)
         if v is not None:
             week_salaries.setdefault(key, []).append(v)
@@ -75,6 +88,7 @@ def build_market_index(rows, now: datetime | None = None) -> dict:
         {
             "week": k,
             "count": week_counts[k],
+            "live": week_live[k],
             "mean": statistics.mean(week_salaries[k]) if k in week_salaries else None,
             "median": statistics.median(week_salaries[k]) if k in week_salaries else None,
             "salary_n": len(week_salaries.get(k, [])),
@@ -82,34 +96,41 @@ def build_market_index(rows, now: datetime | None = None) -> dict:
         for k in sorted(week_counts)[-STALE_WEEKS_LIMIT:]
     ]
 
-    # сколько вакансий на одного работодателя (по имени, без регистра)
-    per_employer = Counter((r["employer"] or "").strip().lower() for r in rows if (r["employer"] or "").strip())
+    # сколько живых вакансий на одного работодателя (по имени, без регистра)
+    per_employer = Counter((r["employer"] or "").strip().lower() for r in live if (r["employer"] or "").strip())
     top_employers = [
         {"name": name, "count": n} for name, n in per_employer.most_common(5) if n > 1
     ]
 
-    # возраст: живые — сколько уже висят (с published_at), снятые — сколько прожили
-    # до момента проверки, где увидели, что вакансия снята (верхняя оценка срока жизни)
-    live_ages, lifetimes = [], []
-    for r in rows:
+    # возраст живых — сколько уже висят (с published_at)
+    live_ages = []
+    for r in live:
         pub = _parse(r["published_at"])
         if pub is None:
             continue
-        if r["archived"]:
-            checked = _parse(r["archive_checked_at"])
-            if checked and checked >= pub:
-                lifetimes.append((checked - pub).total_seconds() / 86400)
-        else:
-            age = (now - pub).total_seconds() / 86400
-            if age >= 0:
-                live_ages.append(age)
+        age = (now - pub).total_seconds() / 86400
+        if age >= 0:
+            live_ages.append(age)
 
-    agencies = sum(1 for r in rows if is_agency(r["employer"]))
+    # показатель закрытия — по снятым: сколько прожили до проверки, на которой
+    # увидели, что вакансия снята (верхняя оценка срока жизни)
+    lifetimes = []
+    for r in withdrawn:
+        pub, checked = _parse(r["published_at"]), _parse(r["archive_checked_at"])
+        if pub and checked and checked >= pub:
+            lifetimes.append((checked - pub).total_seconds() / 86400)
+    checked_total = sum(1 for r in rows if r["archive_checked_at"])
+
+    agencies = sum(1 for r in live if is_agency(r["employer"]))
 
     return {
         "total": total,
+        "all_total": all_total,
+        "withdrawn": len(withdrawn),
+        "checked": checked_total,
+        "withdrawn_share": len(withdrawn) / checked_total if checked_total else None,
         "salary": _mean_median(salaries),
-        "salary_share": with_salary / total,
+        "salary_share": with_salary / total if total else 0,
         "salary_n": len(salaries),
         "score": _mean_median([float(s) for s in scores]),
         "scored": len(scores),
@@ -122,6 +143,6 @@ def build_market_index(rows, now: datetime | None = None) -> dict:
         "lifetime": _mean_median(lifetimes),
         "agency": agencies,
         "direct": total - agencies,
-        "agency_share": agencies / total,
+        "agency_share": agencies / total if total else 0,
         "weeks": weeks,
     }
