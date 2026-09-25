@@ -571,7 +571,9 @@ def refresh_vacancy_status(
     чтобы просто повесить значок 🗄 и оставить её висеть на вкладке «Подходит»
     как будто с ней ещё можно что-то сделать."""
     status = get_vacancy_status(hh, sj, vacancy_id, source, habr=habr, trudvsem=trudvsem)
-    storage.set_archived(vacancy_id, status["archived"])
+    storage.set_archived(vacancy_id, status["archived"], closed_at=status.get("closed_at"))
+    if status.get("started_at"):
+        storage.set_started_at(vacancy_id, status["started_at"])
     status["moved_to_archive"] = False
     if status["archived"]:
         row = storage.get(vacancy_id)

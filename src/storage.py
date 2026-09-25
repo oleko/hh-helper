@@ -73,7 +73,9 @@ CREATE TABLE IF NOT EXISTS vacancies (
     -- впервые увидели снятой. Реальную дату закрытия источники не отдают, так что
     -- закрытие лежит где-то между этими двумя моментами.
     last_alive_at       TEXT,
-    archived_at         TEXT
+    archived_at         TEXT,
+    -- настоящее начало поиска (hh: initial_created_at); пусто — берём published_at
+    started_at          TEXT
 );
 
 CREATE TABLE IF NOT EXISTS daily_comments (
@@ -165,6 +167,7 @@ _MIGRATION_COLUMNS = {
     "requirements": "TEXT",
     "last_alive_at": "TEXT",
     "archived_at": "TEXT",
+    "started_at": "TEXT",
 }
 
 
@@ -286,7 +289,7 @@ class Storage:
         with self._conn() as conn:
             return conn.execute(
                 "SELECT employer, published_at, fetched_at, salary_from, salary_to, currency, "
-                "score, decision, archived, archive_checked_at, last_alive_at, archived_at FROM vacancies"
+                "score, decision, archived, archive_checked_at, last_alive_at, archived_at, started_at FROM vacancies"
             ).fetchall()
 
     def repost_counts(self) -> dict[tuple[str, str], int]:
@@ -771,13 +774,29 @@ class Storage:
         with self._conn() as conn:
             conn.execute("UPDATE vacancies SET liked=? WHERE id=?", (int(liked), vacancy_id))
 
-    def set_archived(self, vacancy_id: str, archived: bool) -> None:
+    def set_started_at(self, vacancy_id: str, started_at: str) -> None:
+        """Настоящее начало поиска сотрудника (hh: initial_created_at; published_at
+        у hh — дата последней переопубликации). Используется в market.py как начало
+        срока жизни вакансии вместо published_at."""
+        with self._conn() as conn:
+            conn.execute("UPDATE vacancies SET started_at = ? WHERE id = ?", (started_at, vacancy_id))
+
+    def set_archived(self, vacancy_id: str, archived: bool, closed_at: str | None = None) -> None:
         """Результат проверки актуальности. Живая — обновляем last_alive_at (и
         сбрасываем archived_at, если вакансия «воскресла»); снятая — при первом
-        обнаружении фиксируем archived_at, повторные проверки его не двигают."""
+        обнаружении фиксируем archived_at, повторные проверки его не двигают.
+        Если источник сам назвал момент закрытия (`closed_at`, SuperJob date_archived) —
+        он точнее нашего «увидели снятой»: ставим его и как archived_at, и как
+        last_alive_at (интервал нулевой — срок жизни считается точно)."""
         now = now_iso()
         with self._conn() as conn:
-            if archived:
+            if archived and closed_at:
+                conn.execute(
+                    "UPDATE vacancies SET archived = 1, archived_at = ?, last_alive_at = ?, "
+                    "archive_checked_at = ? WHERE id = ?",
+                    (closed_at, closed_at, now, vacancy_id),
+                )
+            elif archived:
                 conn.execute(
                     "UPDATE vacancies SET archived_at = CASE WHEN archived = 1 AND archived_at IS NOT NULL "
                     "THEN archived_at ELSE ? END, archived = 1, archive_checked_at = ? WHERE id = ?",

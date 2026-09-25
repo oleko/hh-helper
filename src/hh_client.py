@@ -146,9 +146,12 @@ class HHClient:
     def get_vacancy_status(self, vacancy_id: str) -> dict:
         """Проверка актуальности без выброса ошибки на 404 (вакансия удалена совсем).
 
-        Возвращает {"found": bool, "archived": bool}. archived=True и для 404
-        (вакансии совсем нет — точно не откликнуться), и для archived=true в
-        ответе HH (формально ещё существует, но снята с публикации)."""
+        Возвращает {"found": bool, "archived": bool, "started_at": str|None}. archived=True
+        и для 404 (вакансии совсем нет — точно не откликнуться), и для archived=true в
+        ответе HH (формально ещё существует, но снята с публикации). started_at —
+        initial_created_at: когда вакансию создали впервые. published_at в ответе HH —
+        дата последней переопубликации (работодатель продлевает вакансию), поэтому для
+        «срока жизни» (сколько длился поиск) нужна именно она. Даты закрытия у HH нет."""
         self._ensure_token()
         resp = self._session.get(f"{BASE_URL}/vacancies/{vacancy_id}", timeout=20)
         if resp.status_code == 404:
@@ -156,7 +159,7 @@ class HHClient:
         if resp.status_code >= 400:
             raise HHApiError(f"HH API {resp.status_code} на /vacancies/{vacancy_id}: {resp.text[:300]}")
         data = resp.json()
-        return {"found": True, "archived": bool(data.get("archived"))}
+        return {"found": True, "archived": bool(data.get("archived")), "started_at": data.get("initial_created_at")}
 
     def get_dictionaries(self) -> dict:
         return self._get("/dictionaries")

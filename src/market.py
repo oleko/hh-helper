@@ -31,6 +31,16 @@ def _parse(ts: str | None) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def _start(row) -> datetime | None:
+    """Начало поиска сотрудника — самая ранняя из известных дат: started_at (hh:
+    initial_created_at — первое создание вакансии) и published_at (дата на момент
+    первого сбора). У hh published_at — это дата последней переопубликации, поэтому
+    initial_created_at раньше; у SuperJob, наоборот, date_published обновляется при
+    продлении, а наша первая дата раньше. Берём минимум, чтобы срок не занижался."""
+    dates = [d for d in (_parse(row["started_at"]), _parse(row["published_at"])) if d]
+    return min(dates) if dates else None
+
+
 def _mean_median(values: list[float]) -> dict | None:
     if not values:
         return None
@@ -106,7 +116,7 @@ def build_market_index(rows, now: datetime | None = None) -> dict:
     # возраст живых — сколько уже висят (с published_at)
     live_ages = []
     for r in live:
-        pub = _parse(r["published_at"])
+        pub = _start(r)
         if pub is None:
             continue
         age = (now - pub).total_seconds() / 86400
@@ -122,7 +132,7 @@ def build_market_index(rows, now: datetime | None = None) -> dict:
     lifetimes = []
     exact = []
     for r in withdrawn:
-        pub, checked = _parse(r["published_at"]), _parse(r["archive_checked_at"])
+        pub, checked = _start(r), _parse(r["archive_checked_at"])
         if pub and checked and checked >= pub:
             lifetimes.append((checked - pub).total_seconds() / 86400)
         alive, detected = _parse(r["last_alive_at"]), _parse(r["archived_at"])

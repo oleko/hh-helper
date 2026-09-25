@@ -62,6 +62,10 @@ _CURRENCY_MAP = {"rub": "RUR", "uah": "UAH", "uzs": "UZS"}
 _TAG_RE = re.compile(r"<[^>]+>")
 
 
+def _iso(ts: int) -> str:
+    return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+
+
 def _strip_tags(html: str, limit: int = 500) -> str:
     return re.sub(r"\s+", " ", _TAG_RE.sub(" ", html)).strip()[:limit]
 
@@ -170,7 +174,16 @@ class SuperJobClient:
         # архив»), при этом карточка отдаётся как обычно, с кодом 200 и is_closed=false;
         # is_closed — закрыта. Раньше смотрели только is_closed и такие вакансии
         # считались живыми.
-        return {"found": True, "archived": bool(data.get("is_closed") or data.get("is_archive"))}
+        archived = bool(data.get("is_closed") or data.get("is_archive"))
+        result = {"found": True, "archived": archived}
+        if data.get("date_published"):
+            result["started_at"] = _iso(data["date_published"])
+        # date_archived у SuperJob — точный момент архивации, но только у вакансий с
+        # is_archive; у живых он может остаться старым от прошлой публикации (вакансию
+        # переопубликовали), поэтому без флага архива его не берём
+        if archived and data.get("is_archive") and data.get("date_archived"):
+            result["closed_at"] = _iso(data["date_archived"])
+        return result
 
     def get_towns(self) -> list[dict]:
         """Полный справочник городов SuperJob (id, title) — для страницы поиска
