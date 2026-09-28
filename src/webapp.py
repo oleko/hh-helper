@@ -30,6 +30,7 @@ import html as _html
 
 import bleach
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, session, url_for
+from markupsafe import Markup, escape
 
 log = logging.getLogger("webapp")
 
@@ -1147,12 +1148,22 @@ def create_app(cfg: dict) -> Flask:
         url = (request.form.get("url") or "").strip()
         parsed = parse_vacancy_url(url) if url else None
         if parsed is None:
+            # частая путаница: сюда вставляют ссылку на резюме вместо ссылки на
+            # вакансию — см. симметричную проверку в score_resume_submit
+            error = (
+                "Не распознал ссылку — нужна прямая ссылка на вакансию hh.ru "
+                "(hh.ru/vacancy/<id>) или superjob.ru (.../vakansii/...-<id>.html)."
+            )
+            if url and parse_resume_url(url):
+                error = Markup(
+                    "Это ссылка на резюме, а не на вакансию — нужен другой инструмент: "
+                    f'<a href="{escape(url_for("score_resume_form"))}">Оценка резюме</a>.'
+                )
             return render_template(
                 "score_url.html",
                 page="tool",
                 url=url,
-                error="Не распознал ссылку — нужна прямая ссылка на вакансию hh.ru "
-                "(hh.ru/vacancy/<id>) или superjob.ru (.../vakansii/...-<id>.html).",
+                error=error,
                 manual_url_vacancies=_manual_url_vacancies(),
             )
         source, native = parsed
@@ -1289,9 +1300,19 @@ def create_app(cfg: dict) -> Flask:
         url = (request.form.get("url") or "").strip()
         resume_hash = parse_resume_url(url) if url else None
         if resume_hash is None:
+            # частая путаница: сюда вставляют ссылку на вакансию (например, из
+            # списка откликов на hh.ru) вместо ссылки на резюме — обе страницы
+            # похожи, вакансия вида hh.ru/vacancy/<id> распознаётся другим
+            # инструментом, отправляем именно туда, а не в общий "не распознал"
+            error = "Не распознал ссылку — нужна прямая ссылка на резюме hh.ru (hh.ru/resume/<hash>)."
+            if url and parse_vacancy_url(url):
+                error = Markup(
+                    "Это ссылка на вакансию, а не на резюме — нужен другой инструмент: "
+                    f'<a href="{escape(url_for("score_url_form"))}">Вакансия по ссылке</a>.'
+                )
             return render_template(
                 "score_resume.html", page="tool_resume", url=url, history=_resume_history_view(),
-                error="Не распознал ссылку — нужна прямая ссылка на резюме hh.ru (hh.ru/resume/<hash>).",
+                error=error,
             )
         try:
             text = fetch_resume_text(url, cfg["hh"]["user_agent"])
