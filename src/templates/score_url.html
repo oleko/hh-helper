@@ -32,19 +32,21 @@
 <div class="chart-wrap flush">
 <table class="table-fixed">
   <colgroup>
-    <col style="width:10%">
-    <col style="width:44%">
-    <col style="width:22%">
-    <col style="width:24%">
+    <col style="width:8%">
+    <col style="width:30%">
+    <col style="width:15%">
+    <col style="width:15%">
+    <col style="width:32%">
   </colgroup>
   <thead>
-    <tr><th>Score</th><th>Вакансия</th><th>Рекомендация</th><th>Решение</th></tr>
+    <tr><th>Score</th><th>Вакансия</th><th>Рекомендация</th><th>Решение</th><th>Флаги</th></tr>
   </thead>
   <tbody>
   {% for v in manual_url_vacancies %}
-    <tr>
+    <tr class="{{ 'row-applied' if v.status == 'applied' }} {{ 'row-flagged' if v.red_flags }}">
       <td class="score"{% if v.score is not none %} style="--score-hue: {{ v.score * 1.2 }};"{% endif %}>{{ v.score }}</td>
-      <td><a href="{{ url_for('vacancy_detail', vacancy_id=v.id) }}">{{ v.name }}</a><br>
+      <td><a href="{{ url_for('vacancy_detail', vacancy_id=v.id) }}">{{ v.name }}</a>
+          {% if v.status == "applied" %}<span class="chip chip-neutral" title="Ты откликнулся">✅ Откликнулся</span>{% endif %}<br>
           <small>{{ v.employer or "—" }} · {{ v.source_label }}</small></td>
       <td><span class="badge badge-{{ v.recommend }}">{{ v.recommend_label }}</span></td>
       <td>
@@ -52,6 +54,8 @@
         {% elif v.decision == "not_fit" %}<span class="badge badge-not_fit">не подходит</span>
         {% else %}<span class="muted">в разборе</span>{% endif %}
       </td>
+      <td class="flags">{{ v.red_flags | join(", ") }}
+        {%- if v.quality_flags %}{% if v.red_flags %}<br>{% endif %}<small class="muted" title="Сигналы «мёртвой» вакансии: считаются по базе, без модели">🕓 {{ v.quality_flags | join(", ") }}</small>{% endif %}</td>
     </tr>
   {% endfor %}
   </tbody>
