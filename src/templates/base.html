@@ -187,6 +187,10 @@
      мягкий синий, что у активного пункта меню; hover всё равно перекрывает
      его серым, как и у всех остальных ячеек таблицы (см. правило выше) */
   tr.row-applied td { background: var(--accent-soft); }
+  /* строка с red_flags от модели — красная полоска слева на первой ячейке
+     (не background на весь ряд, как у applied выше: обе подсветки должны
+     уживаться на одной строке, не перекрывая друг друга) */
+  tr.row-flagged td:first-child { box-shadow: inset 3px 0 0 var(--danger); }
   /* red (0) -> yellow (~50) -> green (100): hue alone does the work (0deg to
      120deg on the HSL wheel is exactly red-through-yellow-to-green), the
      per-element --score-hue custom property is set inline from the actual
