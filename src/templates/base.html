@@ -183,6 +183,10 @@
   }
   tbody tr { transition: background-color 0.1s; }
   tbody tr:hover td { background: var(--surface-2); }
+  /* строка вакансии, на которую уже откликнулись (status=applied) — тот же
+     мягкий синий, что у активного пункта меню; hover всё равно перекрывает
+     его серым, как и у всех остальных ячеек таблицы (см. правило выше) */
+  tr.row-applied td { background: var(--accent-soft); }
   /* red (0) -> yellow (~50) -> green (100): hue alone does the work (0deg to
      120deg on the HSL wheel is exactly red-through-yellow-to-green), the
      per-element --score-hue custom property is set inline from the actual
