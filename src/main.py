@@ -570,7 +570,13 @@ def refresh_vacancy_status(
     автоматически переводится в «Архив» (decision='not_fit') вместо того,
     чтобы просто повесить значок 🗄 и оставить её висеть на вкладке «Подходит»
     как будто с ней ещё можно что-то сделать."""
-    status = get_vacancy_status(hh, sj, vacancy_id, source, habr=habr, trudvsem=trudvsem)
+    trudvsem_url = None
+    if source == "trudvsem":
+        # у API нет проверки по id — используем сохранённую ссылку на страницу
+        # вакансии (см. TrudvsemClient.get_vacancy_status)
+        row = storage.get(vacancy_id)
+        trudvsem_url = row["url"] if row else None
+    status = get_vacancy_status(hh, sj, vacancy_id, source, habr=habr, trudvsem=trudvsem, trudvsem_url=trudvsem_url)
     storage.set_archived(vacancy_id, status["archived"], closed_at=status.get("closed_at"))
     if status.get("started_at"):
         storage.set_started_at(vacancy_id, status["started_at"])

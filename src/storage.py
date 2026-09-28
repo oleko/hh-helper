@@ -267,7 +267,8 @@ class Storage:
         """Кандидаты на ночную проверку актуальности «Архива» (см. cmd_check_stale):
         живые вакансии decision='not_fit', ни разу не проверенные или проверенные
         больше `recheck_days` дней назад; сначала непроверенные, затем самые
-        давно проверенные. «Работа России» исключена — проверить её по id нельзя."""
+        давно проверенные. «Работа России» проверяется наравне с остальными
+        (по странице вакансии, см. TrudvsemClient.get_vacancy_status)."""
         cutoff = (datetime.now(timezone.utc) - timedelta(days=recheck_days)).isoformat()
         with self._conn() as conn:
             return conn.execute(
@@ -275,7 +276,6 @@ class Storage:
                 SELECT * FROM vacancies
                 WHERE decision = 'not_fit' AND score IS NOT NULL
                   AND (archived = 0 OR archived IS NULL)
-                  AND COALESCE(source, 'hh') != 'trudvsem'
                   AND (archive_checked_at IS NULL OR archive_checked_at < ?)
                 ORDER BY archive_checked_at IS NOT NULL, archive_checked_at ASC
                 LIMIT ?

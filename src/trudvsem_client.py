@@ -9,11 +9,16 @@
 оба отдают 404) — зато список уже отдаёт полный текст (duty/requirements), а не
 сниппет, как у HH. Поэтому get_vacancy() всегда бросает TrudvsemApiError — вызывающий
 код (get_full_vacancy → main.py/webapp.py) в этом случае откатывается на уже
-сохранённый raw_json, а он у trudvsem и так полный (см. normalize()). По той же
-причине get_vacancy_status() не может проверить конкретную вакансию по id (нет
-эндпоинта) и всегда возвращает found=True/archived=False — для этого источника
-«Проверить актуальность»/переоценка архива фактически не отслеживают, что вакансия
-снята с публикации.
+сохранённый raw_json, а он у trudvsem и так полный (см. normalize()).
+
+Проверка актуальности по API-id тоже невозможна, но у каждой вакансии есть своя
+публичная страница (raw_json.url = vac_url, вида /vacancy/card/<company>/<id>) —
+проверено вживую: снятая вакансия отдаёт на ней настоящий HTTP 404 (страница-заглушка
+редиректит на /error/602), живая — 200. Поэтому get_vacancy_status() принимает
+опциональный `url` (вызывающий код берёт его из сохранённой строки, см.
+main.refresh_vacancy_status) — без него, как раньше, всегда возвращает
+found=True/archived=False. Портал не любит частые запросы (видели 429 при нескольких
+запросах подряд) — небольшая пауза перед каждым запросом страницы.
 
 normalize() приводит вакансию к форме HH API — тот же приём, что и у
 superjob_client/habr_client, чтобы scorer/storage/docx не знали про четвёртый формат.
@@ -31,6 +36,9 @@ log = logging.getLogger("trudvsem_client")
 
 BASE_URL = "http://opendata.trudvsem.ru/api/v1"
 ID_PREFIX = "tv"
+# обычный браузерный UA для запроса страницы вакансии (не API) — тот же приём,
+# что и в habr_client.py
+_PAGE_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36"
 
 
 class TrudvsemApiError(RuntimeError):
@@ -138,8 +146,16 @@ class TrudvsemClient:
             "У «Работа России» нет отдельного API по id вакансии — используется сохранённая карточка."
         )
 
-    def get_vacancy_status(self, vacancy_native_id: str) -> dict:
-        """См. докстринг модуля: без эндпоинта «по id» нельзя проверить конкретную
-        вакансию, поэтому всегда «жива» — проверка актуальности для этого источника
-        не работает по-настоящему."""
+    def get_vacancy_status(self, vacancy_native_id: str, url: str | None = None) -> dict:
+        """Без `url` — старое поведение (нет способа проверить, всегда «жива»).
+        С `url` (сохранённая карточка вакансии) — реальная проверка: 404 на
+        странице означает, что вакансию сняли (см. докстринг модуля)."""
+        if not url:
+            return {"found": True, "archived": False}
+        time.sleep(0.3)  # портал отвечает 429 на частые запросы подряд
+        resp = self._session.get(url, headers={"User-Agent": _PAGE_USER_AGENT}, timeout=20)
+        if resp.status_code == 404:
+            return {"found": False, "archived": True}
+        if resp.status_code >= 400:
+            raise TrudvsemApiError(f"Работа России {resp.status_code} на странице вакансии: {url}")
         return {"found": True, "archived": False}

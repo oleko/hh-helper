@@ -73,6 +73,7 @@ def get_vacancy_status(
     source: str | None,
     habr: HabrClient | None = None,
     trudvsem: TrudvsemClient | None = None,
+    trudvsem_url: str | None = None,
 ) -> dict:
     if source == "superjob":
         return sj.get_vacancy_status(sj_native_id(vacancy_id))
@@ -83,5 +84,5 @@ def get_vacancy_status(
     if source == "trudvsem":
         if trudvsem is None:
             raise RuntimeError("Источник trudvsem, но TrudvsemClient не передан в get_vacancy_status")
-        return trudvsem.get_vacancy_status(tv_native_id(vacancy_id))
+        return trudvsem.get_vacancy_status(tv_native_id(vacancy_id), url=trudvsem_url)
     return hh.get_vacancy_status(vacancy_id)
