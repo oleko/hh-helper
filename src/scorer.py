@@ -48,10 +48,9 @@ SYSTEM_PROMPT = """Ты — карьерный консультант. Тебе 
 - recommend "consider" для 50-69 или при спорных флагах.
 - recommend "skip" для < 50 или явного дилбрейкера (микроменеджмент, зарплата сильно ниже пола).
 - Зарплата кандидата (пол/цель) в карьерной базе — в рублях. Если у вакансии
-  валюта не рубль, в тексте вакансии рядом с суммой уже дан рублёвый эквивалент
-  ("рублёвый эквивалент для сравнения с ожиданиями кандидата: ≈X ₽") — сравнивай
-  с порогом именно это число, а не валютную сумму саму по себе (4000 USD —
-  это не "4000", а несколько сотен тысяч рублей).
+  валюта не рубль, строка "Зарплата:" уже содержит пересчёт в рубли ("Зарплата:
+  480 000–1 600 000 ₽ — пересчёт из 6000-20000 USD...") — это и есть сумма для
+  сравнения с порогом, исходная валютная сумма дана только для справки.
 - Метро: если в тексте вакансии указано "приоритетная линия для кандидата" —
   это небольшой плюс к fit_score (не решающий фактор). Если метро не указано
   вообще — это нейтрально, не штрафуй за это.
@@ -225,18 +224,22 @@ def vacancy_to_text(
     if salary:
         currency = salary.get("currency")
         lo, hi = salary.get("from"), salary.get("to")
-        salary_line = (
-            f"Зарплата: {lo}-{hi} {currency} "
-            f"({'гросс' if not salary.get('gross') else 'на руки' if salary.get('gross') is False else ''})"
-        )
+        pay_type = "гросс" if not salary.get("gross") else "на руки" if salary.get("gross") is False else ""
         rate = (fx_rates or {}).get(currency) if currency not in (None, "RUR", "RUB") else None
         if rate and (lo or hi):
+            # рублёвая сумма — ПЕРВОЕ число после "Зарплата:", на том же месте,
+            # что и у рублёвых вакансий: слабая модель при массовом скоринге
+            # подхватывает именно первое число, упоминание валюты сравнения
+            # после него (как раньше) она просто игнорирует
             rub = lambda v: f"{v * rate:,.0f}".replace(",", " ")  # noqa: E731
-            rub_range = f"{rub(lo)}–{rub(hi)}" if (lo and hi) else rub(lo or hi)
-            salary_line += (
-                f" — рублёвый эквивалент для сравнения с ожиданиями кандидата: "
-                f"≈{rub_range} ₽ по курсу {rate:g} ₽ за 1 {currency}"
+            rub_lo, rub_hi = rub(lo) if lo else None, rub(hi) if hi else None
+            rub_range = f"{rub_lo}–{rub_hi}" if (rub_lo and rub_hi) else (rub_lo or rub_hi)
+            salary_line = (
+                f"Зарплата: {rub_range} ₽ ({pay_type}) — пересчёт из {lo}-{hi} {currency} "
+                f"по курсу {rate:g} ₽ за 1 {currency}"
             )
+        else:
+            salary_line = f"Зарплата: {lo}-{hi} {currency} ({pay_type})"
         parts.append(salary_line)
     schedule = (raw.get("schedule") or {}).get("name")
     if schedule:
