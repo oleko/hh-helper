@@ -56,7 +56,7 @@ from .storage import Storage, now_iso
 from .superjob_client import SuperJobClient, SuperJobConfig
 from .sources import get_full_vacancy, get_vacancy_status
 from .yandex_client import YandexConfig
-from .scorer import build_corrections_note, find_block_reason, get_metro, score_vacancy, vacancy_to_text
+from .scorer import DEFAULT_FX_RATES, build_corrections_note, find_block_reason, get_metro, score_vacancy, vacancy_to_text
 from .tailor import tailor_for_vacancy
 from .digest import build_digest
 from .docx_export import build_resume_docx, extract_candidate_name
@@ -181,6 +181,16 @@ def get_stop_words(storage: Storage) -> list[str]:
     сразу уходит в архив без скоринга (см. cmd_score) — экономит токены.
     Настраивается на странице «Настройки»; пусто = фильтр выключен."""
     return json.loads(storage.get_setting("stop_words", "[]"))
+
+
+def get_fx_rates(storage: Storage) -> dict[str, float]:
+    """Курсы валют (₽ за 1 единицу) для перевода нерублёвой зарплаты в тексте
+    промпта скоринга (см. scorer.vacancy_to_text) — без этого модель сравнивает
+    валютную сумму напрямую с рублёвым порогом из карьерной базы. Настраивается
+    на странице «Настройки»; хранятся только переопределённые валюты, остальные
+    берутся из DEFAULT_FX_RATES."""
+    overrides = json.loads(storage.get_setting("fx_rates", "{}") or "{}")
+    return {**DEFAULT_FX_RATES, **overrides}
 
 
 def get_employer_blacklist(storage: Storage) -> list[str]:
@@ -416,6 +426,7 @@ def cmd_score(cfg: dict) -> None:
     provider = get_provider(cfg, "score", storage)
 
     priority_lines = get_priority_metro_lines(storage)
+    fx_rates = get_fx_rates(storage)
     stop_words = [w.lower() for w in get_stop_words(storage)]
     employer_blacklist = get_employer_blacklist(storage)
     detailed = storage.detailed_scoring_enabled()
@@ -436,7 +447,7 @@ def cmd_score(cfg: dict) -> None:
             except Exception as e:  # noqa: BLE001
                 log.warning("Не удалось получить полную карточку %s: %s. Оцениваю по сниппету.", row["id"], e)
                 full = json.loads(row["raw_json"])
-            text = vacancy_to_text(full, priority_lines)
+            text = vacancy_to_text(full, priority_lines, fx_rates)
             station, line = get_metro(full)
             metro = {"station": station, "line": line, "priority": bool(line and line in priority_lines)}
 
@@ -535,8 +546,9 @@ def cmd_tailor(cfg: dict, vacancy_id: str) -> None:
         raise SystemExit(f"Вакансия {vacancy_id} не найдена в базе. Сначала fetch/score.")
 
     priority_lines = get_priority_metro_lines(storage)
+    fx_rates = get_fx_rates(storage)
     full = get_full_vacancy(hh, sj, vacancy_id, row["source"], habr=habr, trudvsem=trudvsem)
-    text = vacancy_to_text(full, priority_lines)
+    text = vacancy_to_text(full, priority_lines, fx_rates)
     notes, resume_full, letter = tailor_for_vacancy(provider, career_base, text)
     storage.record_token_usage(provider.name, "tailor", provider.last_usage)
 
@@ -717,6 +729,7 @@ def cmd_reassess_archive(cfg: dict, only_ids: set[str] | None = None, stage: str
     provider = get_provider(cfg, "score", storage)
 
     priority_lines = get_priority_metro_lines(storage)
+    fx_rates = get_fx_rates(storage)
     stop_words = [w.lower() for w in get_stop_words(storage)]
     employer_blacklist = get_employer_blacklist(storage)
     detailed = storage.detailed_scoring_enabled()
@@ -750,7 +763,7 @@ def cmd_reassess_archive(cfg: dict, only_ids: set[str] | None = None, stage: str
             except Exception as e:  # noqa: BLE001
                 log.warning("Не удалось получить полную карточку %s: %s. Оцениваю по сниппету.", row["id"], e)
                 full = json.loads(row["raw_json"])
-            text = vacancy_to_text(full, priority_lines)
+            text = vacancy_to_text(full, priority_lines, fx_rates)
             station, line = get_metro(full)
             metro = {"station": station, "line": line, "priority": bool(line and line in priority_lines)}
 
@@ -870,6 +883,7 @@ def cmd_rescore_current(cfg: dict) -> None:
     provider = get_provider(cfg, "score", storage)
 
     priority_lines = get_priority_metro_lines(storage)
+    fx_rates = get_fx_rates(storage)
     stop_words = [w.lower() for w in get_stop_words(storage)]
     employer_blacklist = get_employer_blacklist(storage)
     detailed = storage.detailed_scoring_enabled()
@@ -898,7 +912,7 @@ def cmd_rescore_current(cfg: dict) -> None:
             except Exception as e:  # noqa: BLE001
                 log.warning("Не удалось получить полную карточку %s: %s. Оцениваю по сниппету.", row["id"], e)
                 full = json.loads(row["raw_json"])
-            text = vacancy_to_text(full, priority_lines)
+            text = vacancy_to_text(full, priority_lines, fx_rates)
             station, line = get_metro(full)
             metro = {"station": station, "line": line, "priority": bool(line and line in priority_lines)}
             is_fit = row["decision"] == "fit"

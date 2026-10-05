@@ -50,6 +50,7 @@ from .main import (
     get_openai_config,
     get_priority_metro_lines,
     get_employer_blacklist,
+    get_fx_rates,
     get_search_queries,
     get_stop_words,
     get_superjob_config,
@@ -565,6 +566,7 @@ def create_app(cfg: dict) -> Flask:
         source_trudvsem_enabled = storage.get_setting("source_trudvsem_enabled", "0") == "1"
         auto_reject_max_score = int(storage.get_setting("auto_reject_max_score", "40"))
         detailed_scoring = storage.detailed_scoring_enabled()
+        fx_rates = get_fx_rates(storage)
         search_area = storage.get_setting("search_area", "1")
         search_superjob_town = storage.get_setting("superjob_town", "4")
         search_salary_from = int(storage.get_setting("search_salary_from", "0") or 0)
@@ -593,6 +595,8 @@ def create_app(cfg: dict) -> Flask:
             source_habr_enabled=source_habr_enabled,
             source_trudvsem_enabled=source_trudvsem_enabled,
             auto_reject_max_score=auto_reject_max_score,
+            fx_rate_usd=fx_rates.get("USD"),
+            fx_rate_eur=fx_rates.get("EUR"),
             cities=CITIES,
             search_area=search_area,
             search_superjob_town=search_superjob_town,
@@ -722,6 +726,18 @@ def create_app(cfg: dict) -> Flask:
         if not (0 <= threshold <= 100):
             abort(400, "Порог должен быть от 0 до 100.")
         storage.set_setting("auto_reject_max_score", str(threshold))
+        return redirect(url_for("settings_page"))
+
+    @app.post("/settings/fx-rates")
+    def settings_fx_rates():
+        try:
+            usd = float((request.form.get("fx_rate_usd") or "").replace(",", "."))
+            eur = float((request.form.get("fx_rate_eur") or "").replace(",", "."))
+        except ValueError:
+            abort(400, "Курс должен быть числом.")
+        if usd <= 0 or eur <= 0:
+            abort(400, "Курс должен быть больше нуля.")
+        storage.set_setting("fx_rates", json.dumps({"USD": usd, "EUR": eur}))
         return redirect(url_for("settings_page"))
 
     @app.post("/settings/collection")
@@ -995,7 +1011,7 @@ def create_app(cfg: dict) -> Flask:
                 full = json.loads(row["raw_json"] or "{}")
             else:
                 full = get_full_vacancy(hh, sj, vacancy_id, row["source"], habr=habr, trudvsem=trudvsem)
-            text = vacancy_to_text(full, get_priority_metro_lines(storage))
+            text = vacancy_to_text(full, get_priority_metro_lines(storage), get_fx_rates(storage))
         except _SOURCE_ERRORS as e:
             log.warning("Не удалось получить %s (%s): %s", vacancy_id, row["source"], e)
             saved_text_path = out_dir / vacancy_id / "vacancy.txt"
@@ -1088,7 +1104,7 @@ def create_app(cfg: dict) -> Flask:
             log.warning("Переоценка %s: не удалось получить полную карточку (%s), использую сохранённые данные.", vacancy_id, e)
             full = json.loads(row["raw_json"] or "{}")
         priority_lines = get_priority_metro_lines(storage)
-        text = vacancy_to_text(full, priority_lines)
+        text = vacancy_to_text(full, priority_lines, get_fx_rates(storage))
         station, line = get_metro(full)
         metro = {"station": station, "line": line, "priority": bool(line and line in priority_lines)}
 
@@ -1181,7 +1197,7 @@ def create_app(cfg: dict) -> Flask:
             storage.upsert_vacancy(full, source=source, origin="manual_url")
             row = storage.get(vacancy_id)
         priority_lines = get_priority_metro_lines(storage)
-        text = vacancy_to_text(full, priority_lines)
+        text = vacancy_to_text(full, priority_lines, get_fx_rates(storage))
         # тот же путь, что и обычный cmd_score: сначала минус-слова (бесплатно,
         # без похода в LLM), иначе скоринг + автоотсев по тому же порогу —
         # вакансия по ссылке ведёт себя как вакансии из обычного сбора (см.

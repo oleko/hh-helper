@@ -47,6 +47,11 @@ SYSTEM_PROMPT = """Ты — карьерный консультант. Тебе 
 - recommend "respond" только если fit_score >= 70 и нет серьёзных red_flags.
 - recommend "consider" для 50-69 или при спорных флагах.
 - recommend "skip" для < 50 или явного дилбрейкера (микроменеджмент, зарплата сильно ниже пола).
+- Зарплата кандидата (пол/цель) в карьерной базе — в рублях. Если у вакансии
+  валюта не рубль, в тексте вакансии рядом с суммой уже дан рублёвый эквивалент
+  ("рублёвый эквивалент для сравнения с ожиданиями кандидата: ≈X ₽") — сравнивай
+  с порогом именно это число, а не валютную сумму саму по себе (4000 USD —
+  это не "4000", а несколько сотен тысяч рублей).
 - Метро: если в тексте вакансии указано "приоритетная линия для кандидата" —
   это небольшой плюс к fit_score (не решающий фактор). Если метро не указано
   вообще — это нейтрально, не штрафуй за это.
@@ -182,13 +187,24 @@ def score_vacancy(
         }
 
 
+# Запасной курс, если пользователь ни разу не задавал свой в /settings — грубый
+# ориентир, а не актуальный курс ЦБ (его взять без похода в сеть не из чего).
+# Используется только для перевода валютной зарплаты в рубли в тексте промпта
+# (см. vacancy_to_text) — без этого модель сравнивает валютную сумму напрямую
+# с рублёвым порогом из карьерной базы (например, встретит "ниже пола" у
+# вакансии в 4000 USD, хотя это заметно больше 250к ₽ порога).
+DEFAULT_FX_RATES = {"USD": 80.0, "EUR": 95.0}
+
+
 def get_metro(raw: dict) -> tuple[str | None, str | None]:
     """(station_name, line_name) из адреса вакансии, либо (None, None), если метро не указано."""
     metro = ((raw.get("address") or {}).get("metro")) or {}
     return metro.get("station_name"), metro.get("line_name")
 
 
-def vacancy_to_text(raw: dict, priority_metro_lines: list[str] | None = None) -> str:
+def vacancy_to_text(
+    raw: dict, priority_metro_lines: list[str] | None = None, fx_rates: dict[str, float] | None = None
+) -> str:
     """Собирает читаемый текст вакансии из сырого JSON HH API для промпта."""
     parts = [f"Должность: {raw.get('name')}"]
     employer = (raw.get("employer") or {}).get("name")
@@ -207,10 +223,21 @@ def vacancy_to_text(raw: dict, priority_metro_lines: list[str] | None = None) ->
         parts.append("Метро: не указано")
     salary = raw.get("salary") or {}
     if salary:
-        parts.append(
-            f"Зарплата: {salary.get('from')}-{salary.get('to')} {salary.get('currency')} "
+        currency = salary.get("currency")
+        lo, hi = salary.get("from"), salary.get("to")
+        salary_line = (
+            f"Зарплата: {lo}-{hi} {currency} "
             f"({'гросс' if not salary.get('gross') else 'на руки' if salary.get('gross') is False else ''})"
         )
+        rate = (fx_rates or {}).get(currency) if currency not in (None, "RUR", "RUB") else None
+        if rate and (lo or hi):
+            rub = lambda v: f"{v * rate:,.0f}".replace(",", " ")  # noqa: E731
+            rub_range = f"{rub(lo)}–{rub(hi)}" if (lo and hi) else rub(lo or hi)
+            salary_line += (
+                f" — рублёвый эквивалент для сравнения с ожиданиями кандидата: "
+                f"≈{rub_range} ₽ по курсу {rate:g} ₽ за 1 {currency}"
+            )
+        parts.append(salary_line)
     schedule = (raw.get("schedule") or {}).get("name")
     if schedule:
         parts.append(f"График: {schedule}")

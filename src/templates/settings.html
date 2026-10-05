@@ -242,6 +242,25 @@
   </form>
 </div>
 
+<h3>Курсы валют для оценки зарплаты</h3>
+<div class="chart-wrap">
+  <p>Карьерная база задаёт зарплатный порог в рублях. Если у вакансии зарплата в
+     долларах или евро, модель при оценке получает готовый рублёвый эквивалент —
+     без этого она иногда сравнивает валютную сумму саму по себе (например,
+     решает, что 4000 USD «ниже пола» в 250к ₽, хотя это заметно больше).</p>
+  <p class="muted" style="margin:0.2rem 0 0.6rem;">
+     Грубый ориентир, не курс ЦБ на сегодня — обновляй по необходимости.</p>
+  <form method="post" action="{{ url_for('settings_fx_rates') }}">
+    <label>USD, ₽: <input type="number" name="fx_rate_usd" min="0" step="0.1" value="{{ fx_rate_usd }}"
+           style="width:7rem; padding:0.35rem;"></label>
+    &nbsp;&nbsp;
+    <label>EUR, ₽: <input type="number" name="fx_rate_eur" min="0" step="0.1" value="{{ fx_rate_eur }}"
+           style="width:7rem; padding:0.35rem;"></label>
+    <br><br>
+    <button type="submit" class="btn-primary">Сохранить</button>
+  </form>
+</div>
+
 <h3>Подробная оценка</h3>
 <div class="chart-wrap">
   <p>Когда включено, модель при оценке ещё и разбирает требования вакансии по
