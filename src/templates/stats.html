@@ -10,7 +10,7 @@
   считается наоборот, по снятым. Среднее тянут вверх редкие огромные значения, медиана показывает
   типичный случай.</p>
 <div class="chart-wrap flush">
-<table>
+<table class="table-compact">
   <thead><tr><th>Показатель</th><th>Среднее</th><th>Медиана</th><th>По скольким</th></tr></thead>
   <tbody>
     <tr>
@@ -117,7 +117,7 @@
   столбцов значит, что рынок «наливает» вакансий больше. Ниже — сколько из них ещё живо и как менялась
   зарплата живых.</p>
 <div class="chart-wrap flush">
-<table>
+<table class="table-compact">
   <thead><tr><th>Неделя</th><th>Найдено</th><th>Из них живых</th><th>Средняя зарплата, ₽</th><th>Медианная, ₽</th><th>С зарплатой в ₽</th></tr></thead>
   <tbody>
     {% for w in market.weeks | reverse %}
@@ -177,7 +177,7 @@
 {% if source_yield %}
 <h3>По источникам</h3>
 <div class="chart-wrap flush">
-<table>
+<table class="table-compact">
   <thead><tr>
     <th>Источник</th><th>Найдено</th><th>Подходит</th><th>Не подходит</th><th>В разборе</th>
     <th>Ср. score</th><th>«Подходит» от оценённых</th>
@@ -205,7 +205,7 @@
 <p>Пока нет данных — фразы запоминаются, начиная со следующего <code>fetch</code>.</p>
 {% else %}
 <div class="chart-wrap flush">
-<table>
+<table class="table-compact">
   <thead><tr>
     <th>Фраза</th><th>Источник</th><th>Найдено</th><th>Подходит</th><th>Не подходит</th>
     <th>В разборе</th><th>Ср. score</th><th>«Подходит» от оценённых</th>

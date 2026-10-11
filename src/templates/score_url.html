@@ -16,7 +16,7 @@
 
 <form method="post" action="{{ url_for('score_url_submit') }}"
       onsubmit="this.querySelector('button').disabled=true; this.querySelector('button').textContent='⏳ Оцениваю… (10–20 сек)';"
-      style="display:flex; gap:0.6rem; margin-bottom:1.5rem;">
+      class="url-submit-form" style="display:flex; gap:0.6rem; margin-bottom:1.5rem;">
   <input type="url" name="url" placeholder="https://hh.ru/vacancy/... или https://www.superjob.ru/vakansii/...html"
          value="{{ url or '' }}" style="flex:1; max-width:40rem;" required>
   <button type="submit" class="btn-primary">Оценить вакансию</button>
@@ -30,7 +30,7 @@
    того, куда их в итоге отсортировало решение (Разбор/Подходит/Архив) — просто история того, что сюда
    присылали.</p>
 <div class="chart-wrap flush">
-<table class="table-fixed">
+<table class="table-fixed table-scroll">
   <colgroup>
     <col style="width:8%">
     <col style="width:30%">

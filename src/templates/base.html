@@ -246,6 +246,21 @@
   .table-fixed { table-layout: fixed; }
   .table-fixed td, .table-fixed th { overflow-wrap: break-word; white-space: normal; }
 
+  /* .table-fixed's percentage columns are exactly as wide as .chart-wrap, so its
+     overflow-x:auto never actually triggers — on a narrow phone every column just
+     squeezes down together into an unreadable sliver instead of staying readable
+     and letting the card scroll sideways. .table-scroll opts a (many-short-column)
+     table into a real minimum width on small screens, restoring that scroll. Not
+     used on the 2-3 column prose tables (help/areas) — those are better off
+     wrapping text than scrolling. See the mobile media query below for the actual
+     min-width (desktop needs none: the card is already wide enough). */
+
+  /* tables stats.html builds with plain auto layout (no colgroup): numeric/badge
+     columns look better as one line each — wrap only the first (label) column,
+     which can be long prose, and let the rest trigger horizontal scroll on the
+     wrapping .chart-wrap instead of folding into two cramped lines. */
+  .table-compact th:not(:first-child), .table-compact td:not(:first-child) { white-space: nowrap; }
+
   /* decision-cell buttons are plain inline elements (NOT a flex row) on
      purpose - a flexbox inside a table cell will happily shrink its children
      below their set width when the column is tight, which made the buttons
@@ -374,6 +389,23 @@
     table { font-size: 0.82rem; }
     th, td { padding: 0.5rem 0.5rem; }
     .decision-cell button { width: 1.95rem; height: 1.95rem; font-size: 0.9rem; }
+
+    /* force the real scroll instead of letting table-layout:fixed squeeze every
+       column to a sliver that fits "within" the card (see .table-scroll comment
+       above) — min-width wide enough that each column stays legible, the card
+       scrolls sideways to reach the rest. Desktop never needs this: the card is
+       already wider than any of these tables want to be. */
+    .table-scroll { min-width: 32rem; }
+
+    /* the two "paste a link" tools: side-by-side input+button gets cramped on a
+       phone keyboard — stack them so both get the full width (and a proper tap
+       target) instead of squeezing the url field down to fit next to the button */
+    .url-submit-form { flex-direction: column; align-items: stretch; }
+    .url-submit-form input { max-width: none; }
+
+    /* three filter checkbox columns (Настройки → Поиск): 2rem desktop gutter
+       between columns is overkill once they're narrower than two abreast */
+    .checkbox-columns { gap: 1rem 1.5rem; }
 
     /* bigger tap targets throughout - 0.45rem/0.85rem on a mouse cursor is
        fine, but too tight for a thumb */
