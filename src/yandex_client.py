@@ -112,6 +112,17 @@ def complete_async(
         },
         timeout=30,
     )
+    if resp.status_code == 404:
+        # проверено вживую (13.10.2026): синхронный /completion и список моделей
+        # работали нормально, а именно /completionAsync отдавал 404 — похоже на
+        # временную дыру на стороне Яндекса (не наша конфигурация: тот же
+        # modelUri и ключ в тот же момент работали через sync), а не на то, что
+        # путь из их же документации вдруг стал неверным. Чтобы ночной cron не
+        # вставал колом на всё время, пока это не починят, откатываемся на
+        # синхронный вызов для этого запроса — как только Яндекс восстановит
+        # async, следующие вызовы снова пойдут через него сами, без вмешательства.
+        log.warning("YandexGPT completionAsync отдал 404 — временно использую синхронный вызов для этого запроса.")
+        return complete(cfg, system_prompt, user_content, max_tokens, temperature)
     if resp.status_code != 200:
         raise RuntimeError(f"YandexGPT API (async submit) {resp.status_code}: {resp.text[:300]}")
     operation_id = resp.json()["id"]
