@@ -30,14 +30,23 @@ class LLMProvider(ABC):
         """Один запрос completion, возвращает текст ответа модели."""
 
 
-def get_provider(cfg: dict, task: str, storage=None) -> LLMProvider:
+def get_provider(cfg: dict, task: str, storage=None, force_sync: bool = False) -> LLMProvider:
     """task: "score" | "tailor". Провайдер+модель выбираются в таком порядке:
     1) сохранённый на /settings выбор (storage["llm_<task>_choice"] =
        "provider:model", см. models.yaml) — если storage передан и там
        что-то сохранено;
     2) иначе llm.<task>_provider / llm.provider из config.yaml, и модель
        из секции конкретного провайдера (yandex.scorer_model/tailor_model и т.п.)
-       — поведение по умолчанию для тех, кто ещё не выбирал модель в UI."""
+       — поведение по умолчанию для тех, кто ещё не выбирал модель в UI.
+
+    `force_sync` — для одиночных действий по клику пользователя (переоценить
+    эту вакансию, оценить эту ссылку), где человек и так ждёт ответ на
+    странице: score_mode="async" в конфиге рассчитан на фоновый cron по сотням
+    вакансий сразу (см. yandex_client.py), а не на один клик — без этого
+    единичное действие молча наследует async и может тянуться/падать по
+    таймауту, если у Яндекса сейчас барахлит именно async (бывало на практике,
+    см. CHANGELOG), хотя синхронный путь в этот момент работал нормально.
+    На gigachat/openai не влияет — там нет async-режима вообще."""
     llm_cfg = cfg.get("llm") or {}
     provider_name = llm_cfg.get(f"{task}_provider") or llm_cfg.get("provider", "yandex")
     model_key = "scorer_model" if task == "score" else f"{task}_model"
@@ -54,7 +63,7 @@ def get_provider(cfg: dict, task: str, storage=None) -> LLMProvider:
         from .yandex_client import YandexProvider
 
         ycfg = get_yandex_config(cfg, model_override or cfg["yandex"][model_key])
-        mode = llm_cfg.get(f"{task}_mode") or llm_cfg.get("mode", "sync")
+        mode = "sync" if force_sync else (llm_cfg.get(f"{task}_mode") or llm_cfg.get("mode", "sync"))
         return YandexProvider(ycfg, mode=mode)
 
     if provider_name == "gigachat":

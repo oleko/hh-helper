@@ -1133,7 +1133,10 @@ def create_app(cfg: dict) -> Flask:
                 storage.set_decision(vacancy_id, "not_fit", hit)
         else:
             corrections_note = build_corrections_note(storage.disagreements())
-            provider = get_provider(cfg, "score", storage)
+            # force_sync: один клик, человек ждёт ответ на этой же странице —
+            # не наследуем score_mode="async" из конфига, рассчитанный на
+            # фоновый cron по сотням вакансий (см. get_provider)
+            provider = get_provider(cfg, "score", storage, force_sync=True)
             result = score_vacancy(
                 provider, career_state["text"], text, corrections_note, detailed=storage.detailed_scoring_enabled()
             )
@@ -1242,7 +1245,9 @@ def create_app(cfg: dict) -> Flask:
                 storage.set_decision(vacancy_id, "not_fit", hit)
         else:
             corrections_note = build_corrections_note(storage.disagreements())
-            provider = get_provider(cfg, "score", storage)
+            # force_sync: та же причина, что и в vacancy_reassess выше —
+            # одиночный клик, не фоновый cron
+            provider = get_provider(cfg, "score", storage, force_sync=True)
             result = score_vacancy(
                 provider, career_state["text"], text, corrections_note, detailed=storage.detailed_scoring_enabled()
             )

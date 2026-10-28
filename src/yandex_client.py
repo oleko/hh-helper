@@ -78,6 +78,17 @@ def complete(cfg: YandexConfig, system_prompt: str, user_content: str,
     return text, _extract_usage(data["result"].get("usage", {}))
 
 
+# Сколько ждать до следующей попытки через async после того, как он один раз
+# подвёл (404 на отправке или операция не завершилась за timeout) — иначе
+# cron на сотне вакансий платит полный timeout (120 сек) за КАЖДУЮ из них,
+# пока Яндекс не починится: 312 вакансий встали именно так 28.10.2026 (первая
+# же завалилась по таймауту и уронила весь прогон). Храним только в памяти
+# процесса — отдельный прогон cron (новый процесс) перепроверит async с нуля,
+# что и нужно: не хотим залипать на «нездоров» дольше одного прогона.
+_ASYNC_COOLDOWN_SECONDS = 300.0
+_async_unhealthy_until = 0.0
+
+
 def complete_async(
     cfg: YandexConfig,
     system_prompt: str,
@@ -90,7 +101,14 @@ def complete_async(
     """То же самое, что complete(), но через completionAsync + polling операции —
     для cron-пайплайна (fetch → score → digest) реальное время ожидания не
     видно пользователю, так что polling не мешает. Формат запроса и итоговый
-    текст ответа — те же поля, что и у синхронного complete()."""
+    текст ответа — те же поля, что и у синхронного complete().
+
+    Если async недавно подводил (см. _async_unhealthy_until) — сразу идём
+    синхронным путём, без повторной попытки и её таймаута."""
+    global _async_unhealthy_until
+    if time.monotonic() < _async_unhealthy_until:
+        return complete(cfg, system_prompt, user_content, max_tokens, temperature)
+
     model_uri = f"gpt://{cfg.folder_id}/{cfg.model}"
     resp = requests.post(
         ASYNC_COMPLETION_URL,
@@ -122,6 +140,7 @@ def complete_async(
         # синхронный вызов для этого запроса — как только Яндекс восстановит
         # async, следующие вызовы снова пойдут через него сами, без вмешательства.
         log.warning("YandexGPT completionAsync отдал 404 — временно использую синхронный вызов для этого запроса.")
+        _async_unhealthy_until = time.monotonic() + _ASYNC_COOLDOWN_SECONDS
         return complete(cfg, system_prompt, user_content, max_tokens, temperature)
     if resp.status_code != 200:
         raise RuntimeError(f"YandexGPT API (async submit) {resp.status_code}: {resp.text[:300]}")
@@ -146,9 +165,15 @@ def complete_async(
                 raise RuntimeError(f"Неожиданный формат ответа YandexGPT (async): {e}\n{data}") from e
             return text, _extract_usage(data["response"].get("usage", {}))
         if time.monotonic() >= deadline:
-            raise RuntimeError(
-                f"YandexGPT async-операция не завершилась за {timeout:.0f} сек (operation_id={operation_id})"
+            # саму операцию на стороне Яндекса не отменяем (нет смысла — просто
+            # перестаём её ждать); если она всё же досчитается позже, это
+            # впустую потраченные токены на их стороне, не на нашей
+            log.warning(
+                "YandexGPT async-операция не завершилась за %.0f сек (operation_id=%s) — "
+                "временно использую синхронный вызов для этого запроса.", timeout, operation_id,
             )
+            _async_unhealthy_until = time.monotonic() + _ASYNC_COOLDOWN_SECONDS
+            return complete(cfg, system_prompt, user_content, max_tokens, temperature)
         time.sleep(poll_interval)
 
 
