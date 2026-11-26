@@ -386,7 +386,12 @@ async function pingProvider(provider, btn) {
   msg.textContent = "Проверяю...";
   const restore = setLoading(btn, "Проверяю…");
   try {
-    const resp = await fetch(`/settings/ping/${provider}`, {method: "POST"});
+    const payload = provider === "yandex" ? {model: document.getElementById("llm-score-select").value.split(":").slice(1).join(":")} : {};
+    const resp = await fetch(`/settings/ping/${provider}`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload),
+    });
     const data = await resp.json();
     dot.className = `status-dot ${data.ok ? "status-ok" : "status-fail"}`;
     msg.textContent = data.msg;
@@ -650,7 +655,7 @@ const PROVIDERS = {{ configured_providers | tojson }};
 // каталоге (новый провайдер, ключ только что настроен и т.п.) — те же модели,
 // что были curated-дефолтом в models.yaml.
 const DEFAULT_MODEL = {
-  yandex: {score: "yandexgpt-5-lite/latest", tailor: "yandexgpt-5.1/latest"},
+  yandex: {score: "", tailor: ""},
   gigachat: {score: "GigaChat-2", tailor: "GigaChat-2-Pro"},
   openai: {score: "gpt-4o-mini", tailor: "gpt-4o"},
 };
@@ -689,6 +694,16 @@ function populateSelect(select, provider, models, defaultModel) {
   }
 }
 
+function clearProviderModels(provider) {
+  const prefix = `${provider}:`;
+  [document.getElementById("llm-score-select"), document.getElementById("llm-tailor-select")]
+    .forEach((select) => {
+      const selectedWasRemoved = select.value.startsWith(prefix);
+      [...select.options].filter((option) => option.value.startsWith(prefix)).forEach((option) => option.remove());
+      if (selectedWasRemoved) select.selectedIndex = -1;
+    });
+}
+
 // Провайдеры обновляются параллельно (см. DOMContentLoaded ниже) — каждый
 // пишет только свою часть строки статуса, чтобы они не затирали друг друга.
 const modelsStatusText = Object.fromEntries(PROVIDERS.map((p) => [p, ""]));
@@ -703,6 +718,8 @@ async function refreshModels(provider) {
     const resp = await fetch(`/settings/models/list/${provider}`, {method: "POST"});
     const data = await resp.json();
     if (!data.ok) {
+      // A failed refresh must not leave stale provider models looking current.
+      clearProviderModels(provider);
       modelsStatusText[provider] = `${PROVIDER_LABEL[provider]}: ошибка — ${data.msg}`;
       renderModelsStatus();
       return;
@@ -712,6 +729,7 @@ async function refreshModels(provider) {
     modelsStatusText[provider] = `${PROVIDER_LABEL[provider]}: ${data.models.length} моделей, живой каталог ✓`;
     renderModelsStatus();
   } catch (e) {
+    clearProviderModels(provider);
     modelsStatusText[provider] = `${PROVIDER_LABEL[provider]}: ошибка запроса — ${e}`;
     renderModelsStatus();
   }

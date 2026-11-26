@@ -657,7 +657,9 @@ def create_app(cfg: dict) -> Flask:
             from .yandex_client import ping as yandex_ping
 
             try:
-                ycfg = get_yandex_config(cfg, cfg["yandex"]["scorer_model"])
+                requested_model = (request.get_json(silent=True) or {}).get("model")
+                model = requested_model or cfg["yandex"]["scorer_model"]
+                ycfg = get_yandex_config(cfg, model)
                 ok, msg = yandex_ping(ycfg)
             except SystemExit as e:
                 ok, msg = False, str(e)
